@@ -217,6 +217,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
             client.setRetransmitOverhead(50)
             client.setServerSilenceTimeout(6000)
             client.setReTries(1_000_000)
+            client.setLogs(false)
 
             state = LiveState.CONNECTING
             lastFrames = 0
@@ -484,6 +485,8 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         if (state == LiveState.IDLE) return
         state = LiveState.LIVE
         log("Conectado")
+        // pede um quadro completo para a imagem aparecer no OBS logo após conectar
+        stream?.requestKeyframe()
         setMainStatus("Transmitindo")
         updateIndicators()
     }

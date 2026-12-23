@@ -10,7 +10,10 @@ import android.util.Log
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.pedro.encoder.input.sources.OrientationConfig
+import com.pedro.encoder.input.sources.OrientationForced
 import com.pedro.encoder.input.sources.video.BitmapSource
+import com.pedro.encoder.input.sources.video.VideoSource
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -112,13 +115,23 @@ class TransmissaoTest {
             .putString("port", port.toString())
             .putBoolean("audio", audio)
             .commit()
-        MainActivity.testSource = { BitmapSource(testImage()) }
+        MainActivity.testSource = { Paisagem(BitmapSource(testImage())) }
         passo("abrindo o app")
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         scenario.onActivity { activity = it }
         Thread.sleep(2000)
         passo("app aberto: ${status()}")
         return scenario
+    }
+
+    /** Imagem fixa tratada como a placa de captura: sempre em paisagem, sem girar. */
+    private class Paisagem(private val inner: VideoSource) : VideoSource() {
+        override fun create(width: Int, height: Int, fps: Int, rotation: Int) = inner.init(width, height, fps, rotation)
+        override fun start(surfaceTexture: android.graphics.SurfaceTexture) = inner.start(surfaceTexture)
+        override fun stop() = inner.stop()
+        override fun release() = inner.release()
+        override fun isRunning() = inner.isRunning()
+        override fun getOrientationConfig() = OrientationConfig(forced = OrientationForced.LANDSCAPE)
     }
 
     private fun passo(text: String) {
