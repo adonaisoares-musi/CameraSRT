@@ -15,6 +15,8 @@ import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.SurfaceHolder
 import android.view.View
@@ -67,6 +69,20 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
     private var lastFrames = 0L
     private var framesStuck = 0
     private val events = ArrayDeque<String>()
+
+    private val handler = Handler(Looper.getMainLooper())
+    /** A conexão anterior ainda está sendo encerrada; a biblioteca ignora um novo início nesse intervalo. */
+    private var closing = false
+    private var startPending = false
+    private val finishClosing = Runnable {
+        closing = false
+        if (startPending) {
+            startPending = false
+            state = LiveState.IDLE
+            startStreaming()
+            updateIndicators()
+        }
+    }
 
     private val bitrates = intArrayOf(12, 20, 8)
     private val latencies = intArrayOf(120, 500, 1000, 1500)
@@ -171,6 +187,14 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
 
     private fun startStreaming() {
         screen.closeMenu()
+        if (closing) {
+            startPending = true
+            state = LiveState.CONNECTING
+            log("Aguardando a conexão anterior fechar")
+            setMainStatus("Encerrando a conexão anterior, já vai conectar…")
+            updateIndicators()
+            return
+        }
         val s = stream
         if (s == null) {
             fail("Permita o acesso à câmera para usar a placa de captura.")
@@ -215,7 +239,9 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
             client.setOnlyVideo(!withAudio)
             client.setLatency(latency)
             client.setRetransmitOverhead(50)
-            client.setServerSilenceTimeout(6000)
+            // leituras curtas para a conexão fechar rápido ao parar
+            client.setSocketTimeout(1000)
+            client.setServerSilenceTimeout(5000)
             client.setReTries(1_000_000)
             client.setLogs(false)
 
@@ -237,8 +263,17 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
 
     private fun stopStreaming(message: String) {
         state = LiveState.IDLE
+        startPending = false
         try {
-            stream?.let { if (it.isStreaming) it.stopStream() }
+            stream?.let {
+                if (it.isStreaming) {
+                    closing = true
+                    handler.removeCallbacks(finishClosing)
+                    // garantia, caso a biblioteca não avise que terminou
+                    handler.postDelayed(finishClosing, 12_000)
+                    it.stopStream()
+                }
+            }
         } catch (e: Exception) {
             log(Log.getStackTraceString(e))
         }
@@ -470,6 +505,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         tally?.stop()
         stream?.release()
         super.onDestroy()
@@ -518,7 +554,12 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         )
     }
 
-    override fun onDisconnect() {}
+    override fun onDisconnect() {
+        if (!closing) return
+        // a biblioteca ainda termina de limpar a conexão depois de avisar
+        handler.removeCallbacks(finishClosing)
+        handler.postDelayed(finishClosing, 500)
+    }
 
     override fun onAuthError() {
         onConnectionFailed("Erro de autenticação")
