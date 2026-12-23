@@ -19,6 +19,7 @@ class UvcSource(private val onInfo: (String) -> Unit) : VideoSource() {
     private var helper: ICameraHelper? = null
     private var surface: Surface? = null
     private var running = false
+    private var opened = false
     private val main = Handler(Looper.getMainLooper())
 
     /** Dados da placa aberta, usados no diagnóstico. */
@@ -29,25 +30,38 @@ class UvcSource(private val onInfo: (String) -> Unit) : VideoSource() {
 
     override fun create(width: Int, height: Int, fps: Int, rotation: Int) = true
 
+    // A placa fica aberta entre a prévia e a transmissão: só a superfície de saída é trocada.
+    // Fechar e reabrir o USB a cada toque em "Transmitir" pode deixar a imagem preta.
     override fun start(surfaceTexture: SurfaceTexture) {
         this.surfaceTexture = surfaceTexture
         if (running) return
         surfaceTexture.setDefaultBufferSize(width, height)
-        surface = Surface(surfaceTexture)
-        helper = CameraHelper().apply { setStateCallback(callback) }
+        val output = Surface(surfaceTexture)
+        surface = output
         running = true
+        val camera = helper
+        if (camera == null) {
+            helper = CameraHelper().apply { setStateCallback(callback) }
+        } else if (opened) {
+            camera.addSurface(output, false)
+        }
     }
 
     override fun stop() {
-        surface?.let { helper?.removeSurface(it) }
-        helper?.release()
-        helper = null
-        surface?.release()
+        surface?.let {
+            helper?.removeSurface(it)
+            it.release()
+        }
         surface = null
         running = false
     }
 
-    override fun release() {}
+    override fun release() {
+        stop()
+        helper?.release()
+        helper = null
+        opened = false
+    }
 
     override fun isRunning() = running
 
@@ -91,12 +105,18 @@ class UvcSource(private val onInfo: (String) -> Unit) : VideoSource() {
                 info("Placa: ${size.width}x${size.height} @ ${size.fps} fps ($format)")
             }
             camera.startPreview()
+            opened = true
             surface?.let { camera.addSurface(it, false) }
         }
 
-        override fun onCameraClose(device: UsbDevice) {}
-        override fun onDeviceClose(device: UsbDevice) {}
+        override fun onCameraClose(device: UsbDevice) {
+            opened = false
+        }
+        override fun onDeviceClose(device: UsbDevice) {
+            opened = false
+        }
         override fun onDetach(device: UsbDevice) {
+            opened = false
             cardDevice = null
             cardSizes = emptyList()
             info("Placa de captura desconectada")
