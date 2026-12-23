@@ -1,0 +1,35 @@
+name: Gerar APK
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '9.7.1'
+      - uses: actions/cache@v5
+        with:
+          path: debug.keystore
+          key: debug-keystore-v1
+      - name: Criar chave de assinatura (se não houver no cache)
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+      - name: Compilar
+        run: gradle :app:assembleDebug --stacktrace
+      - name: Renomear APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk CameraSRT.apk
+      - uses: actions/upload-artifact@v6
+        with:
+          name: CameraSRT-apk
+          path: CameraSRT.apk
