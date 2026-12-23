@@ -1,34 +1,48 @@
 # CameraSRT
 
 App Android que envia o vídeo de uma placa de captura USB (UVC) para o OBS, por SRT.
-1080p 30 fps, latência de 1500 ms, áudio opcional, H.264 ou H.265.
+1080p 30 fps, áudio opcional, H.264 ou H.265, latência escolhida no app e tally do OBS.
 
 ## Baixar o APK
 
-1. Abra a aba **Actions** deste repositório e toque na execução mais recente de "Gerar APK".
+1. Abra a aba **Actions** e toque na execução mais recente de "Gerar APK".
 2. Em **Artifacts**, baixe `CameraSRT-apk` (é preciso estar logado no GitHub).
 3. Descompacte e instale o `CameraSRT.apk` (permita instalar de fontes desconhecidas).
 
-## OBS
+## OBS: fonte de vídeo
 
 1. Fontes > + > Fonte de mídia.
-2. Desmarque "Arquivo local".
-3. Entrada: `srt://0.0.0.0:9000?mode=listener&latency=1500000` (latência em microssegundos)
+2. Desmarque **Arquivo local**.
+3. Entrada: `srt://0.0.0.0:9000?mode=listener`
 4. Formato de entrada: `mpegts`
-5. Libere a porta 9000 UDP no firewall do computador.
+5. Desmarque **Reiniciar reprodução quando a fonte se tornar ativa**
+   (senão a conexão cai cada vez que a cena vai para o programa).
+6. Libere a porta 9000 **UDP** no firewall do computador.
+
+Não coloque `latency=` na entrada: o SRT usa o maior valor entre os dois lados,
+e assim a latência passa a ser a escolhida no app.
+
+## OBS: tally (borda verde e vermelha)
+
+1. Ferramentas > Configurações do servidor WebSocket > **Ativar servidor WebSocket**.
+2. Em "Mostrar informações de conexão", copie a senha.
+3. Libere a porta 4455 **TCP** no firewall.
+4. No app, abra o menu, ligue "Borda verde/vermelha" e informe a senha.
+   Se o app não achar a fonte sozinho, informe o nome dela.
+
+- Verde, "PREVIEW": a fonte está na cena do preview (Modo Estúdio).
+- Vermelho, "AO VIVO" piscando: a fonte está no programa.
+- Sem borda, "TRANSMITINDO": enviando, mas fora do preview e do programa.
+
+Com o tally desligado, a borda vermelha e o "AO VIVO" indicam que o app está transmitindo.
 
 ## No celular
 
-Informe o IP do computador, a porta 9000 e toque em "Transmitir".
+Toque em ☰, informe o IP do computador e a porta, feche o menu e toque no botão REC.
 Mantenha o app aberto na tela durante a transmissão.
-Sem permissão de câmera o Android não libera a placa; o microfone só é necessário para o áudio.
+Se a imagem falhar no Wi-Fi, aumente a latência no menu (500 ou 1500 ms).
 
-## Diagnóstico
+## Se não transmitir
 
-Com a placa conectada, toque em "Diagnóstico da placa" e depois em "Copiar".
-O relatório mostra formatos, resoluções, fps, versão USB e áudio da placa.
-
-## Rede
-
-Use Wi-Fi de 5 GHz ou cabo (adaptador). Se o celular só tiver uma porta USB, use um hub
-USB-C com carregamento (PD) para ligar a placa e o carregador ao mesmo tempo.
+O aviso no canto inferior esquerdo diz o motivo. No menu, "Diagnóstico e registro" > **Copiar**
+gera o relatório com o que aconteceu.
