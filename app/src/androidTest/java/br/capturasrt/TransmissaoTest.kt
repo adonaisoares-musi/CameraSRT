@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.os.Looper
 import android.util.Log
+import android.widget.Spinner
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -90,6 +91,63 @@ class TransmissaoTest {
             tapRec()
             waitState(LiveState.LIVE)
             Thread.sleep(10000)
+            tapRec()
+            waitState(LiveState.IDLE)
+            passo("fechando")
+        }
+    }
+
+    /** Escolhe pelo menu, como a pessoa faria. */
+    private fun escolher(lista: (Screen) -> Spinner, item: String) {
+        main { it.screen.menuButton.performClick() }
+        waitFor("opção $item") { main { a -> posicao(lista(a.screen), item) >= 0 } }
+        main { lista(it.screen).setSelection(posicao(lista(it.screen), item)) }
+        Thread.sleep(1500)
+        main { it.screen.scrim.performClick() }
+        passo("escolhido $item")
+        Thread.sleep(1500)
+    }
+
+    private fun posicao(spinner: Spinner, item: String) =
+        (0 until spinner.count).firstOrNull { spinner.getItemAtPosition(it).toString().startsWith(item) } ?: -1
+
+    private fun opcoes(spinner: Spinner) = (0 until spinner.count).joinToString { spinner.getItemAtPosition(it).toString() }
+
+    @Test
+    fun cameraDoCelularComTrocaAoVivo() {
+        abrir(port = 9002, audio = true).use {
+            passo("câmeras: " + main { opcoes(it.screen.camera) })
+            escolher({ it.camera }, "Traseira")
+            passo("modos: " + main { opcoes(it.screen.resolution) })
+            shot("8-camera-traseira")
+            tapRec()
+            waitState(LiveState.LIVE)
+            Thread.sleep(8000)
+            escolher({ it.camera }, "Placa")
+            Thread.sleep(6000)
+            assertEquals(LiveState.LIVE, main { it.state })
+            escolher({ it.camera }, "Frontal")
+            Thread.sleep(6000)
+            shot("9-frontal-ao-vivo")
+            assertEquals(LiveState.LIVE, main { it.state })
+            escolher({ it.camera }, "Traseira")
+            Thread.sleep(6000)
+            assertEquals(LiveState.LIVE, main { it.state })
+            tapRec()
+            waitState(LiveState.IDLE)
+            escolher({ it.camera }, "Placa")
+            passo("fechando")
+        }
+    }
+
+    @Test
+    fun resolucaoEscolhida() {
+        abrir(port = 9003, audio = false).use {
+            escolher({ it.resolution }, "720p 60")
+            shot("10-menu-720p60")
+            tapRec()
+            waitState(LiveState.LIVE)
+            Thread.sleep(8000)
             tapRec()
             waitState(LiveState.IDLE)
             passo("fechando")

@@ -7,6 +7,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.media.AudioDeviceInfo
@@ -20,6 +21,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.SurfaceHolder
 import android.view.View
+import android.widget.AdapterView
 import android.view.WindowManager
 import android.widget.Toast
 import com.pedro.common.ConnectChecker
@@ -28,15 +30,14 @@ import com.pedro.encoder.input.sources.audio.MicrophoneSource
 import com.pedro.encoder.input.sources.audio.NoAudioSource
 import com.pedro.encoder.input.sources.video.VideoSource
 import com.pedro.library.srt.SrtStream
+import com.serenegiant.usb.Size
 import com.serenegiant.usb.UVCCamera
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 private const val TAG = "CameraSRT"
-private const val WIDTH = 1920
-private const val HEIGHT = 1080
-private const val FPS = 30
+private const val USB = "usb"
 private const val RED = 0xFFFF3B30.toInt()
 private const val GREEN = 0xFF30D158.toInt()
 private const val AMBER = 0xFFFFB000.toInt()
@@ -64,7 +65,16 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
     private var surfaceReady = false
     private var preparedKey = ""
     private var mainStatus = "Parado"
-    private var cardStatus = "Conecte a placa de captura"
+    private var sourceStatus = "Conecte a placa de captura"
+    private var cameras: List<PhoneCamera> = emptyList()
+    /** "usb" para a placa de captura, ou o id de uma câmera do celular. */
+    private var sourceKey = USB
+    private var cardSizes: List<Size> = emptyList()
+    private var modes: List<VideoMode> = Cameras.cardDefault
+    private var mode = VideoMode(1920, 1080, 30)
+    /** Último modo escolhido pela pessoa; volta quando a fonte o aceitar. */
+    private var wantedMode = mode.key
+    private var displayListener: DisplayManager.DisplayListener? = null
     private var tallyStatus = ""
     private var lastFrames = 0L
     private var framesStuck = 0
@@ -85,6 +95,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
     }
 
     private val bitrates = intArrayOf(12, 20, 8)
+    private val qualities = arrayOf("Alta", "Máxima", "Rede fraca")
     private val latencies = intArrayOf(120, 500, 1000, 1500)
 
     private val version: String by lazy { packageManager.getPackageInfo(packageName, 0).versionName ?: "?" }
@@ -109,6 +120,13 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
             applySettings()
         }
         screen.diagnostics.setOnClickListener { showDiagnostics() }
+        screen.camera.onItemSelectedListener = onSelect { position ->
+            selectSource(if (position == 0) USB else cameras.getOrNull(position - 1)?.id ?: USB)
+        }
+        screen.resolution.onItemSelectedListener = onSelect(::selectMode)
+        screen.codec.onItemSelectedListener = onSelect { if (state == LiveState.IDLE && stream != null) refreshModes() }
+        screen.quality.onItemSelectedListener = onSelect { updateQualityLabels() }
+        watchRotation()
 
         log("App $version em ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
         renderStatus()
@@ -131,38 +149,174 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
 
     private fun setup() {
         if (stream != null) return
-        val source = testSource?.invoke() ?: UvcSource {
-            cardStatus = it
-            log(it)
-            renderStatus()
-        }.also { card = it }
-        stream = SrtStream(this, this, source, NoAudioSource()).also { it.forceBt709Color(true) }
+        cameras = Cameras.phoneCameras(this)
+        if (sourceKey != USB && cameras.none { it.id == sourceKey }) sourceKey = USB
+        stream = SrtStream(this, this, makeSource(sourceKey), NoAudioSource()).also { it.forceBt709Color(true) }
+        screen.setItems(screen.camera, listOf(CARD_NAME) + cameras.map { it.name }, sourceIndex())
+        refreshModes()
         screen.rec.isEnabled = true
         ensurePreview()
     }
 
+    // ---- câmera e modo ----
+
+    private fun onSelect(action: (Int) -> Unit) = object : AdapterView.OnItemSelectedListener {
+        override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = action(position)
+        override fun onNothingSelected(parent: AdapterView<*>?) {}
+    }
+
+    private fun phone(key: String) = cameras.firstOrNull { it.id == key }
+
+    private fun sourceName(key: String) = phone(key)?.name ?: CARD_NAME
+
+    private fun sourceIndex() = cameras.indexOfFirst { it.id == sourceKey } + 1
+
+    private fun makeSource(key: String): VideoSource {
+        val camera = phone(key)
+        if (camera != null) {
+            card = null
+            sourceStatus = "Câmera: ${camera.name}"
+            return PhoneCameraSource(this, camera) { message ->
+                sourceStatus = message
+                log(message)
+                renderStatus()
+            }
+        }
+        sourceStatus = "Conecte a placa de captura"
+        testSource?.let { return it() }
+        return UvcSource(
+            onInfo = {
+                sourceStatus = it
+                log(it)
+                renderStatus()
+            },
+            onSizes = {
+                cardSizes = it
+                if (sourceKey == USB && state == LiveState.IDLE) {
+                    refreshModes()
+                    ensurePreview()
+                }
+            },
+        ).also { card = it }
+    }
+
+    /** Modos que a fonte e o codificador aceitam. */
+    private fun modesFor(key: String): List<VideoMode> {
+        val source = phone(key)?.modes ?: Cameras.cardModes(cardSizes).ifEmpty { Cameras.cardDefault }
+        val mime = Cameras.mime(screen.codec.selectedItemPosition == 1)
+        return source.filter { Cameras.encoderSupports(mime, it) }
+            .ifEmpty { listOf(source.firstOrNull() ?: VideoMode(1280, 720, 30)) }
+    }
+
+    private fun refreshModes() {
+        modes = modesFor(sourceKey)
+        mode = modes.firstOrNull { it.key == wantedMode }
+            ?: modes.firstOrNull { it.key == "1080p30" }
+            ?: modes.first()
+        screen.setItems(screen.resolution, modes.map { it.label }, modes.indexOf(mode))
+        updateQualityLabels()
+    }
+
+    private fun updateQualityLabels() {
+        val labels = qualities.indices.map {
+            "${qualities[it]} (${Cameras.bitrate(bitrates[it], mode) / 1_000_000} Mbps)"
+        }
+        screen.setItems(screen.quality, labels, screen.quality.selectedItemPosition)
+    }
+
+    private fun selectMode(position: Int) {
+        val chosen = modes.getOrNull(position) ?: return
+        if (chosen == mode || state != LiveState.IDLE) return
+        mode = chosen
+        wantedMode = chosen.key
+        log("Modo escolhido: ${chosen.label}")
+        updateQualityLabels()
+        saveSettings()
+        ensurePreview()
+    }
+
+    /** Troca a fonte de vídeo; durante a transmissão, só se a nova aceitar o modo atual. */
+    private fun selectSource(key: String) {
+        val s = stream ?: return
+        if (key == sourceKey) return
+        val live = state != LiveState.IDLE
+        if (live && mode !in modesFor(key)) {
+            screen.setItems(screen.camera, listOf(CARD_NAME) + cameras.map { it.name }, sourceIndex())
+            fail("${sourceName(key)} não faz ${mode.label}. Pare a transmissão para trocar.")
+            return
+        }
+        val previous = sourceKey
+        try {
+            if (!live && s.isOnPreview) s.stopPreview()
+            s.changeVideoSource(makeSource(key))
+            sourceKey = key
+            log("Fonte de vídeo: ${sourceName(key)}")
+            applyMirror(s)
+            if (live && screen.audio.isChecked) {
+                val microphone = microphoneFor(key)
+                if (microphone != null) s.changeAudioSource(microphone)
+                else log("Sem áudio USB: o áudio continua o anterior")
+            }
+        } catch (e: Exception) {
+            log(Log.getStackTraceString(e))
+            fail("Não consegui trocar para ${sourceName(key)}: ${e.message}")
+            sourceKey = previous
+            screen.setItems(screen.camera, listOf(CARD_NAME) + cameras.map { it.name }, sourceIndex())
+        }
+        if (!live) {
+            preparedKey = ""
+            refreshModes()
+            ensurePreview()
+        }
+        saveSettings()
+        renderStatus()
+    }
+
+    /** A câmera frontal entrega a imagem espelhada; no OBS ela deve sair normal. */
+    private fun applyMirror(s: SrtStream) {
+        s.getGlInterface().setIsStreamHorizontalFlip(phone(sourceKey)?.front == true)
+    }
+
+    /** Virar o celular de um lado para o outro não recria a tela, então o giro é ajustado aqui. */
+    private fun watchRotation() {
+        val manager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) {}
+            override fun onDisplayRemoved(displayId: Int) {}
+            override fun onDisplayChanged(displayId: Int) {
+                if (phone(sourceKey) == null) return
+                stream?.getGlInterface()?.setCameraOrientation(PhoneCameraSource.rotation(this@MainActivity))
+            }
+        }
+        manager.registerDisplayListener(listener, handler)
+        displayListener = listener
+    }
+
     // ---- vídeo ----
 
-    private fun videoKey() = "${screen.codec.selectedItemPosition}-${screen.quality.selectedItemPosition}"
+    private fun videoKey() =
+        "$sourceKey-${screen.codec.selectedItemPosition}-${screen.quality.selectedItemPosition}-${mode.key}"
 
     /** Prepara o codificador (só quando codec ou qualidade mudam) e liga a prévia. */
     private fun ensurePrepared(s: SrtStream): Boolean {
         if (videoKey() != preparedKey) {
             if (s.isOnPreview) s.stopPreview()
-            val bitrate = bitrates[screen.quality.selectedItemPosition] * 1_000_000
+            val bitrate = Cameras.bitrate(bitrates[screen.quality.selectedItemPosition.coerceAtLeast(0)], mode)
             val codec = if (screen.codec.selectedItemPosition == 1) VideoCodec.H265 else VideoCodec.H264
             s.setVideoCodec(codec)
             // H.264: tenta High Profile (mais qualidade); se o aparelho recusar, usa o padrão
             var ok = codec == VideoCodec.H264 && s.prepareVideo(
-                WIDTH, HEIGHT, bitrate, FPS, iFrameInterval = 2,
-                profile = CodecProfileLevel.AVCProfileHigh, level = CodecProfileLevel.AVCLevel41
+                mode.width, mode.height, bitrate, mode.fps, iFrameInterval = 2,
+                profile = CodecProfileLevel.AVCProfileHigh, level = Cameras.h264Level(mode)
             )
-            if (!ok) ok = s.prepareVideo(WIDTH, HEIGHT, bitrate, FPS, iFrameInterval = 2)
+            if (!ok) ok = s.prepareVideo(mode.width, mode.height, bitrate, mode.fps, iFrameInterval = 2)
             if (!ok) {
-                fail("Este aparelho não conseguiu preparar o vídeo 1080p. Tente H.264 ou menos qualidade.")
+                fail("Este aparelho não conseguiu preparar o vídeo ${mode.label}. Escolha um modo menor ou outro codec.")
                 return false
             }
             preparedKey = videoKey()
+            applyMirror(s)
+            log("Vídeo preparado: ${mode.label}, ${bitrate / 1_000_000} Mbps")
         }
         if (surfaceReady && !s.isOnPreview) s.startPreview(screen.preview)
         return true
@@ -219,13 +373,11 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
                     fail("Permita o microfone nas configurações do app, ou desligue o áudio.")
                     return
                 }
-                val usb = usbAudioDevices().firstOrNull()
-                if (usb == null && testSource == null) {
+                microphone = microphoneFor(sourceKey)
+                if (microphone == null) {
                     fail("Nenhum áudio USB encontrado. Desligue o áudio ou reconecte a placa.")
                     return
                 }
-                microphone = MicrophoneSource(MediaRecorder.AudioSource.DEFAULT)
-                if (usb != null) microphone.setPreferredDevice(usb)
             }
 
             if (!ensurePrepared(s)) return
@@ -248,7 +400,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
             state = LiveState.CONNECTING
             lastFrames = 0
             framesStuck = 0
-            log("Iniciando: $host:$port, áudio=$withAudio, latência=$latency ms, vídeo=$preparedKey")
+            log("Iniciando: $host:$port, áudio=$withAudio, latência=$latency ms, ${sourceName(sourceKey)}, ${mode.label}")
             setMainStatus("Conectando a $host:$port…")
             s.startStream("srt://$host:$port/live")
             lockSettings(true)
@@ -285,19 +437,37 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         // dá tempo de a conexão anterior fechar antes de um novo toque
         screen.rec.isEnabled = false
         screen.rec.postDelayed({ screen.rec.isEnabled = true }, 800)
+        refreshModes() // a câmera pode ter sido trocada durante a transmissão
         ensurePreview()
     }
 
     private fun lockSettings(locked: Boolean) {
-        listOf<View>(screen.ip, screen.port, screen.audio, screen.codec, screen.quality, screen.latency)
+        // a câmera continua livre: dá para trocar durante a transmissão
+        listOf<View>(screen.ip, screen.port, screen.audio, screen.codec, screen.quality, screen.latency, screen.resolution)
             .forEach { it.isEnabled = !locked }
     }
 
-    private fun usbAudioDevices(): List<AudioDeviceInfo> {
+    private fun audioInputs(): List<AudioDeviceInfo> {
         val manager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        return manager.getDevices(AudioManager.GET_DEVICES_INPUTS).filter {
-            it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+        return manager.getDevices(AudioManager.GET_DEVICES_INPUTS).toList()
+    }
+
+    private fun usbAudioDevices() = audioInputs().filter {
+        it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+    }
+
+    /** O áudio acompanha a câmera: placa usa o áudio USB, o celular usa o próprio microfone. */
+    private fun microphoneFor(key: String): MicrophoneSource? {
+        val device = if (phone(key) == null) {
+            val usb = usbAudioDevices().firstOrNull()
+            if (usb == null && testSource == null) return null
+            usb
+        } else {
+            // com a placa conectada o Android tende a usar o áudio dela, então o microfone é fixado
+            audioInputs().firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
         }
+        val source = if (phone(key) == null) MediaRecorder.AudioSource.DEFAULT else MediaRecorder.AudioSource.CAMCORDER
+        return MicrophoneSource(source).also { if (device != null) it.setPreferredDevice(device) }
     }
 
     // ---- tally e avisos na tela ----
@@ -360,7 +530,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
     }
 
     private fun renderStatus() {
-        screen.status.text = listOf(if (state == LiveState.IDLE) cardStatus else "", mainStatus, tallyStatus)
+        screen.status.text = listOf(if (state == LiveState.IDLE) sourceStatus else "", mainStatus, tallyStatus)
             .filter { it.isNotEmpty() }
             .joinToString("\n")
     }
@@ -392,6 +562,8 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         screen.obsPort.setText(saved.getString("obsPort", "4455"))
         screen.obsPassword.setText(saved.getString("obsPassword", ""))
         screen.obsSource.setText(saved.getString("obsSource", ""))
+        sourceKey = saved.getString("camera", USB) ?: USB
+        wantedMode = saved.getString("mode", "1080p30") ?: "1080p30"
     }
 
     private fun saveSettings() {
@@ -406,6 +578,8 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
             .putString("obsPort", screen.obsPort.text.toString())
             .putString("obsPassword", screen.obsPassword.text.toString())
             .putString("obsSource", screen.obsSource.text.toString().trim())
+            .putString("camera", sourceKey)
+            .putString("mode", wantedMode)
             .apply()
     }
 
@@ -438,7 +612,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         appendLine()
         val device = card?.cardDevice
         if (device == null) {
-            appendLine("Placa não detectada.")
+            appendLine(if (phone(sourceKey) == null) "Placa não detectada." else "Placa não selecionada.")
         } else {
             appendLine("Placa: ${device.manufacturerName ?: "?"} ${device.productName ?: "?"}")
             appendLine("ID USB: %04x:%04x, USB %s".format(device.vendorId, device.productId, usbVersion(device)))
@@ -450,6 +624,12 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
                     appendLine("${size.width}x${size.height} $format: $rates fps")
                 }
         }
+        appendLine("Câmeras do celular:")
+        cameras.forEach { camera ->
+            appendLine("${camera.name} [id ${camera.id}]: ${camera.modes.joinToString { it.label }}")
+            if (camera.slowMotion.isNotEmpty()) appendLine("  só em câmera lenta: ${camera.slowMotion}")
+        }
+        appendLine("Em uso: ${sourceName(sourceKey)}, ${mode.label}")
         appendLine("Áudio USB:")
         val inputs = usbAudioDevices()
         if (inputs.isEmpty()) appendLine("nenhum encontrado")
@@ -506,6 +686,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        displayListener?.let { (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).unregisterDisplayListener(it) }
         tally?.stop()
         stream?.release()
         super.onDestroy()
@@ -549,7 +730,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         framesStuck = if (frames == lastFrames) framesStuck + 1 else 0
         lastFrames = frames
         setMainStatus(
-            if (framesStuck >= 3) "Conectado, mas a placa não está entregando imagem."
+            if (framesStuck >= 3) "Conectado, mas a câmera não está entregando imagem."
             else "Transmitindo %.1f Mbps | quadros perdidos: %d".format(bitrate / 1e6, client.getDroppedVideoFrames())
         )
     }

@@ -49,7 +49,10 @@ class Screen(private val context: Context) {
         setPadding(dp(16), dp(12), dp(16), dp(16))
     }
 
-    init { title("Configurações") }
+    init { title("Vídeo") }
+    val camera = spinner("Câmera", listOf(CARD_NAME))
+    val resolution = spinner("Resolução e FPS", listOf("1080p 30 fps"))
+    init { title("Transmissão") }
     val ip = input("IP do computador (OBS)", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI, "192.168.0.10")
     val port = input("Porta SRT", InputType.TYPE_CLASS_NUMBER, "9000")
     val audio = switch("Enviar áudio")
@@ -64,6 +67,19 @@ class Screen(private val context: Context) {
     val diagnostics = Button(context).apply { text = "Diagnóstico e registro" }.also { column.addView(it) }
 
     val isMenuOpen get() = panel.visibility == View.VISIBLE
+
+    /** Troca as opções de uma lista e marca a escolhida. */
+    fun setItems(spinner: Spinner, items: List<String>, selected: Int) {
+        @Suppress("UNCHECKED_CAST")
+        val adapter = spinner.adapter as ArrayAdapter<String>
+        if (items != (0 until adapter.count).map { adapter.getItem(it) }) {
+            adapter.setNotifyOnChange(false)
+            adapter.clear()
+            adapter.addAll(items)
+            adapter.notifyDataSetChanged()
+        }
+        spinner.setSelection(selected.coerceAtLeast(0))
+    }
 
     init {
         root.setBackgroundColor(Color.BLACK)
@@ -237,10 +253,12 @@ class Screen(private val context: Context) {
     private fun spinner(label: String, items: List<String>): Spinner {
         label(label)
         return Spinner(context).apply {
-            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, items)
+            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, items.toMutableList())
         }.also { column.addView(it) }
     }
 }
+
+const val CARD_NAME = "Placa de captura (USB)"
 
 /** Botão redondo com aparência de REC: círculo parado, quadrado enquanto transmite. */
 class RecButton(context: Context) : View(context) {

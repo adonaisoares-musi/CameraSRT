@@ -64,4 +64,5 @@ jobs:
           api-level: 33
           arch: x86_64
           profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back virtualscene -camera-front emulated
           script: bash ci/teste.sh

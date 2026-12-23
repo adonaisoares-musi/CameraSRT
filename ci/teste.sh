@@ -15,6 +15,8 @@ receber() {
 }
 receber 9000 & R1=$!
 receber 9001 & R2=$!
+receber 9002 & R3=$!
+receber 9003 & R4=$!
 
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb install -g -r app/build/outputs/apk/debug/app-debug.apk
@@ -36,9 +38,11 @@ rodar br.capturasrt.TallyTest
 rodar 'br.capturasrt.TransmissaoTest#transmiteSemAudioComTelasEReinicio'
 rodar 'br.capturasrt.TransmissaoTest#transmiteComAudio'
 rodar 'br.capturasrt.TransmissaoTest#semServidorMostraOMotivoNaTela'
+rodar 'br.capturasrt.TransmissaoTest#cameraDoCelularComTrocaAoVivo'
+rodar 'br.capturasrt.TransmissaoTest#resolucaoEscolhida'
 adb logcat -d > saida/logcat.txt
 sleep 3
-kill $R1 $R2
+kill $R1 $R2 $R3 $R4
 pkill -INT ffmpeg
 sleep 2
 
@@ -67,9 +71,15 @@ ffprobe -v error -show_entries stream=codec_name,width,height -of csv=p=0 "$(mai
   || { echo "FALHA: sem video 1080p junto com o audio"; falhas=1; }
 [ "$(ls saida/9000-*.ts 2>/dev/null | wc -l)" -ge 2 ] || { echo "FALHA: a segunda transmissao nao chegou"; falhas=1; }
 
+ffprobe -v error -show_entries stream=codec_name,width,height -of csv=p=0 "$(maior 9003)" | grep -q "h264,1280,720" \
+  || { echo "FALHA: o modo 720p escolhido nao chegou"; falhas=1; }
+[ "$(ls saida/9002-*.ts 2>/dev/null | wc -l)" -eq 1 ] || { echo "FALHA: trocar de camera derrubou a transmissao"; falhas=1; }
+
 echo "===== telas ====="
 adb pull /sdcard/Android/data/br.capturasrt/files/shots saida/shots
 ffmpeg -v error -y -i "$(maior 9000)" -vf "select=eq(n\\,30),scale=640:-2" -frames:v 1 saida/shots/7-recebido.jpg
+# quadros do que o receptor gravou enquanto as cameras eram trocadas
+ffmpeg -v error -y -i "$(maior 9002)" -vf "fps=1/3,scale=320:-2,tile=4x4" -frames:v 1 saida/shots/11-troca.jpg
 for f in saida/shots/*.jpg; do
   echo "IMG-BEGIN $(basename "$f")"
   base64 -w 200 "$f"
