@@ -174,36 +174,6 @@ class TransmissaoTest {
         return bitmap
     }
 
-    private fun <T> ActivityScenario<MainActivity>.read(block: (MainActivity) -> T): T {
-        val result = arrayOfNulls<Any>(1)
-        onActivity { result[0] = block(it) }
-        @Suppress("UNCHECKED_CAST")
-        return result[0] as T
-    }
-
-    private fun ActivityScenario<MainActivity>.status(): String = read { it.screen.status.text.toString() }
-
-    private fun ActivityScenario<MainActivity>.tapRec() {
-        waitFor("botão REC habilitado") { read { it.screen.rec.isEnabled } }
-        onActivity { it.screen.rec.performClick() }
-    }
-
-    private fun ActivityScenario<MainActivity>.waitState(wanted: LiveState) {
-        try {
-            waitFor("estado $wanted") { read { it.state } == wanted }
-        } catch (e: AssertionError) {
-            throw AssertionError("${e.message}; na tela: ${status()}")
-        }
-    }
-
-    private fun waitFor(what: String, condition: () -> Boolean) {
-        val end = System.currentTimeMillis() + 45_000
-        while (!condition()) {
-            if (System.currentTimeMillis() > end) throw AssertionError("Tempo esgotado esperando $what")
-            Thread.sleep(200)
-        }
-    }
-
     private fun shot(name: String) {
         passo("captura $name")
         Thread.sleep(1500)
