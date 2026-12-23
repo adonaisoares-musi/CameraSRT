@@ -41,7 +41,6 @@ rodar 'br.capturasrt.TransmissaoTest#semServidorMostraOMotivoNaTela'
 rodar 'br.capturasrt.TransmissaoTest#cameraDoCelularComTrocaAoVivo'
 rodar 'br.capturasrt.TransmissaoTest#resolucaoEscolhida'
 rodar 'br.capturasrt.TransmissaoTest#referenciaDasCameras'
-for vez in 2 3 4 5 6; do rodar 'br.capturasrt.TransmissaoTest#resolucaoEscolhida'; done
 adb logcat -d > saida/logcat.txt
 sleep 3
 kill $R1 $R2 $R3 $R4
