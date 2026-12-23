@@ -1,7 +1,8 @@
 # CameraSRT
 
-App Android que envia o vídeo de uma placa de captura USB (UVC) para o OBS, por SRT.
-1080p 30 fps, áudio opcional, H.264 ou H.265, latência escolhida no app e tally do OBS.
+App Android que envia para o OBS, por SRT, o vídeo de uma placa de captura USB (UVC)
+ou das câmeras do próprio celular. Resolução e fps conforme a fonte, áudio opcional,
+H.264 ou H.265, latência escolhida no app e tally do OBS.
 
 ## Baixar o APK
 
@@ -41,6 +42,19 @@ Com o tally desligado, a borda vermelha e o "AO VIVO" indicam que o app está tr
 Toque em ☰, informe o IP do computador e a porta, feche o menu e toque no botão REC.
 Mantenha o app aberto na tela durante a transmissão.
 Se a imagem falhar no Wi-Fi, aumente a latência no menu (500 ou 1500 ms).
+
+## Câmeras, resolução e fps
+
+No menu, em **Câmera**, escolha a placa de captura ou uma câmera do celular.
+Em **Resolução e FPS** aparecem só os modos que a fonte e o codificador aceitam.
+
+- A câmera pode ser trocada durante a transmissão, se a nova tiver o modo atual.
+  Resolução e fps só mudam com a transmissão parada.
+- O áudio acompanha a câmera: placa usa o áudio USB, celular usa o microfone dele.
+- A taxa de bits sobe com a resolução e o fps (indicada em "Qualidade").
+  4K pede Wi-Fi forte e esquenta o aparelho; nesse caso vale testar o H.265.
+- 120 fps só aparece se o celular liberar no modo comum de câmera. O modo de câmera
+  lenta do Android não é usado; "Diagnóstico e registro" mostra o que ele oferece.
 
 ## Se não transmitir
 
