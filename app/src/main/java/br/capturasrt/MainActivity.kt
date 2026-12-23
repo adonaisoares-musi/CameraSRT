@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.SurfaceHolder
 import android.view.View
@@ -247,7 +248,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         }
         val previous = sourceKey
         try {
-            if (!live && s.isOnPreview) s.stopPreview()
+            if (!live) stopPreview(s)
             s.changeVideoSource(makeSource(key))
             sourceKey = key
             log("Fonte de vídeo: ${sourceName(key)}")
@@ -300,7 +301,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
     /** Prepara o codificador (só quando codec ou qualidade mudam) e liga a prévia. */
     private fun ensurePrepared(s: SrtStream): Boolean {
         if (videoKey() != preparedKey) {
-            if (s.isOnPreview) s.stopPreview()
+            stopPreview(s)
             val bitrate = Cameras.bitrate(bitrates[screen.quality.selectedItemPosition.coerceAtLeast(0)], mode)
             val codec = if (screen.codec.selectedItemPosition == 1) VideoCodec.H265 else VideoCodec.H264
             s.setVideoCodec(codec)
@@ -335,6 +336,21 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
             log(Log.getStackTraceString(e))
             fail("Erro na prévia: ${e.message}")
         }
+    }
+
+    // A biblioteca desliga o OpenGL em outra thread e espera no máximo 100 ms. Religar ou liberar
+    // antes de isso terminar derruba o app (liberação em duplicidade), então damos uma folga.
+    private fun stopPreview(s: SrtStream) {
+        if (!s.isOnPreview) return
+        s.stopPreview()
+        SystemClock.sleep(200)
+    }
+
+    private fun release(s: SrtStream) {
+        if (s.isStreaming) s.stopStream()
+        stopPreview(s)
+        SystemClock.sleep(300) // cobre também a prévia desligada quando a tela saiu de cena
+        s.release()
     }
 
     // ---- transmissão ----
@@ -688,7 +704,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         handler.removeCallbacksAndMessages(null)
         displayListener?.let { (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).unregisterDisplayListener(it) }
         tally?.stop()
-        stream?.release()
+        stream?.let { release(it) }
         super.onDestroy()
     }
 
