@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.os.Looper
+import android.util.Log
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -13,9 +15,12 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.Timer
+import kotlin.concurrent.schedule
 
 /** No emulador, 10.0.2.2 é o computador que roda o ffmpeg recebendo o SRT (ver ci/teste.sh). */
 @RunWith(AndroidJUnit4::class)
@@ -23,66 +28,81 @@ class TransmissaoTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
 
+    private lateinit var activity: MainActivity
+    private val watchdog = Timer()
+
+    @Before
+    fun vigiar() {
+        // se algo travar, registra onde a thread da tela parou
+        watchdog.schedule(150_000) {
+            Looper.getMainLooper().thread.stackTrace.forEach { Log.e("CameraSRT", "tela parada em: $it") }
+        }
+    }
+
     @After
     fun cleanup() {
+        watchdog.cancel()
         MainActivity.testSource = null
     }
 
     @Test
     fun transmiteSemAudioComTelasEReinicio() {
-        abrir(port = 9000, audio = false).use { app ->
+        abrir(port = 9000, audio = false).use {
             shot("1-parado")
-            app.onActivity { it.screen.menuButton.performClick() }
-            assertTrue(app.read { it.screen.isMenuOpen })
+            main { it.screen.menuButton.performClick() }
+            assertTrue(main { it.screen.isMenuOpen })
             shot("2-menu")
-            app.onActivity { it.screen.scrim.performClick() }
-            assertFalse(app.read { it.screen.isMenuOpen })
+            main { it.screen.scrim.performClick() }
+            assertFalse(main { it.screen.isMenuOpen })
 
-            app.tapRec()
-            app.waitState(LiveState.LIVE)
+            tapRec()
+            waitState(LiveState.LIVE)
             Thread.sleep(8000)
             shot("3-ao-vivo")
-            app.onActivity {
+            main {
                 it.screen.tally.isChecked = true
                 it.onTally(TallyState.PREVIEW)
             }
             shot("4-tally-preview")
-            app.onActivity { it.onTally(TallyState.PROGRAM) }
+            main { it.onTally(TallyState.PROGRAM) }
             shot("5-tally-programa")
-            app.onActivity { it.screen.tally.isChecked = false }
+            main { it.screen.tally.isChecked = false }
 
-            app.tapRec()
-            app.waitState(LiveState.IDLE)
+            tapRec()
+            waitState(LiveState.IDLE)
             Thread.sleep(2000)
-            // segunda transmissão sem fechar o app
-            app.tapRec()
-            app.waitState(LiveState.LIVE)
+            passo("segunda transmissão sem fechar o app")
+            tapRec()
+            waitState(LiveState.LIVE)
             Thread.sleep(7000)
-            app.tapRec()
-            app.waitState(LiveState.IDLE)
+            tapRec()
+            waitState(LiveState.IDLE)
+            passo("fechando")
         }
     }
 
     @Test
     fun transmiteComAudio() {
-        abrir(port = 9001, audio = true).use { app ->
-            app.tapRec()
-            app.waitState(LiveState.LIVE)
+        abrir(port = 9001, audio = true).use {
+            tapRec()
+            waitState(LiveState.LIVE)
             Thread.sleep(10000)
-            app.tapRec()
-            app.waitState(LiveState.IDLE)
+            tapRec()
+            waitState(LiveState.IDLE)
+            passo("fechando")
         }
     }
 
     @Test
     fun semServidorMostraOMotivoNaTela() {
-        abrir(port = 9999, audio = false).use { app ->
-            app.tapRec()
-            waitFor("aviso de falta de resposta") { app.status().contains("Sem resposta") }
-            assertEquals(LiveState.CONNECTING, app.read { it.state })
+        abrir(port = 9999, audio = false).use {
+            tapRec()
+            waitFor("aviso de falta de resposta") { status().contains("Sem resposta") }
+            assertEquals(LiveState.CONNECTING, main { it.state })
             shot("6-sem-resposta")
-            app.tapRec()
-            app.waitState(LiveState.IDLE)
+            tapRec()
+            waitState(LiveState.IDLE)
+            passo("fechando")
         }
     }
 
@@ -93,9 +113,49 @@ class TransmissaoTest {
             .putBoolean("audio", audio)
             .commit()
         MainActivity.testSource = { BitmapSource(testImage()) }
-        val app = ActivityScenario.launch(MainActivity::class.java)
+        passo("abrindo o app")
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        scenario.onActivity { activity = it }
         Thread.sleep(2000)
-        return app
+        passo("app aberto: ${status()}")
+        return scenario
+    }
+
+    private fun passo(text: String) {
+        Log.i("CameraSRT", "teste: $text")
+    }
+
+    private fun <T> main(block: (MainActivity) -> T): T {
+        val result = arrayOfNulls<Any>(1)
+        instrumentation.runOnMainSync { result[0] = block(activity) }
+        @Suppress("UNCHECKED_CAST")
+        return result[0] as T
+    }
+
+    private fun status(): String = main { it.screen.status.text.toString() }
+
+    private fun tapRec() {
+        waitFor("botão REC habilitado") { main { it.screen.rec.isEnabled } }
+        passo("toque no REC")
+        main { it.screen.rec.performClick() }
+        passo("depois do toque: ${status()}")
+    }
+
+    private fun waitState(wanted: LiveState) {
+        try {
+            waitFor("estado $wanted") { main { it.state } == wanted }
+        } catch (e: AssertionError) {
+            throw AssertionError("${e.message}; na tela: ${status()}")
+        }
+        passo("estado $wanted")
+    }
+
+    private fun waitFor(what: String, condition: () -> Boolean) {
+        val end = System.currentTimeMillis() + 45_000
+        while (!condition()) {
+            if (System.currentTimeMillis() > end) throw AssertionError("Tempo esgotado esperando $what")
+            Thread.sleep(200)
+        }
     }
 
     private fun testImage(): Bitmap {
@@ -145,6 +205,7 @@ class TransmissaoTest {
     }
 
     private fun shot(name: String) {
+        passo("captura $name")
         Thread.sleep(1500)
         val full = instrumentation.uiAutomation.takeScreenshot() ?: return
         val small = Bitmap.createScaledBitmap(full, 1000, full.height * 1000 / full.width, true)

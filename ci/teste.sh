@@ -17,18 +17,30 @@ adb shell settings put secure immersive_mode_confirmations confirmed
 adb install -g -r app/build/outputs/apk/debug/app-debug.apk
 adb install -g -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb logcat -c
-adb shell am instrument -w br.capturasrt.test/androidx.test.runner.AndroidJUnitRunner | tee saida/testes.txt
+falhas=0
+rodar() {
+  echo "### $1"
+  timeout 220 adb shell am instrument -w -r -e class "$1" \
+    br.capturasrt.test/androidx.test.runner.AndroidJUnitRunner > saida/t.txt 2>&1
+  if [ $? -eq 124 ]; then
+    echo "TRAVOU: $1"
+    adb shell am force-stop br.capturasrt
+  fi
+  grep -E "stack=|Error|Exception|^\s+at br\.|^OK \(|Tests run|Time:" saida/t.txt | head -30
+  grep -q "^OK (" saida/t.txt || falhas=1
+}
+rodar br.capturasrt.TallyTest
+rodar 'br.capturasrt.TransmissaoTest#transmiteSemAudioComTelasEReinicio'
+rodar 'br.capturasrt.TransmissaoTest#transmiteComAudio'
+rodar 'br.capturasrt.TransmissaoTest#semServidorMostraOMotivoNaTela'
 adb logcat -d > saida/logcat.txt
 sleep 3
 kill $R1 $R2
 pkill -INT ffmpeg
 sleep 2
 
-falhas=0
-grep -q "^OK (" saida/testes.txt || falhas=1
-
 echo "===== logcat ====="
-grep -E "AndroidRuntime|CameraSRT|VideoEncoder|AudioEncoder|MicrophoneManager|SrtClient|SrtSender|FATAL" saida/logcat.txt | tail -150
+grep -E "AndroidRuntime|ANR in|TestRunner|CameraSRT|VideoEncoder|AudioEncoder|MicrophoneManager|SrtClient|SrtSender|FATAL" saida/logcat.txt | tail -250
 
 echo "===== gravacoes recebidas pelo ffmpeg ====="
 for f in saida/*.ts; do
