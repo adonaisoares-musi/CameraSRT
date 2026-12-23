@@ -1,6 +1,18 @@
 package br.capturasrt
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.graphics.ImageFormat
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.display.DisplayManager
+import android.media.ImageReader
+import android.os.Handler
+import android.os.HandlerThread
+import android.view.Display
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -24,6 +36,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.util.Timer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.schedule
 
 /** No emulador, 10.0.2.2 é o computador que roda o ffmpeg recebendo o SRT (ver ci/teste.sh). */
@@ -138,6 +153,68 @@ class TransmissaoTest {
             escolher({ it.camera }, "Placa")
             passo("fechando")
         }
+    }
+
+    /** Foto direto do sensor, sem girar nem espelhar: serve de gabarito para a imagem transmitida. */
+    @Test
+    fun referenciaDasCameras() {
+        abrir(port = 9004, audio = false).use {
+            val manager = context.getSystemService(CameraManager::class.java)
+            val display = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+            manager.cameraIdList.forEach { id ->
+                val info = manager.getCameraCharacteristics(id)
+                passo("camera $id: sensor ${info.get(CameraCharacteristics.SENSOR_ORIENTATION)}, tela ${display.rotation}")
+                foto(manager, id, "12-sensor-$id")
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun foto(manager: CameraManager, id: String, name: String) {
+        val thread = HandlerThread("foto").also { it.start() }
+        val handler = Handler(thread.looper)
+        val reader = ImageReader.newInstance(1280, 720, ImageFormat.JPEG, 2)
+        val frames = AtomicInteger()
+        val done = CountDownLatch(1)
+        var jpeg: ByteArray? = null
+        reader.setOnImageAvailableListener({ source ->
+            source.acquireNextImage()?.use { image ->
+                // os primeiros quadros saem antes de a câmera ajustar a exposição
+                if (frames.incrementAndGet() == 10) {
+                    val buffer = image.planes[0].buffer
+                    jpeg = ByteArray(buffer.remaining()).also { buffer.get(it) }
+                    done.countDown()
+                }
+            }
+        }, handler)
+        var device: CameraDevice? = null
+        manager.openCamera(id, object : CameraDevice.StateCallback() {
+            override fun onOpened(opened: CameraDevice) {
+                device = opened
+                val request = opened.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+                request.addTarget(reader.surface)
+                @Suppress("DEPRECATION")
+                opened.createCaptureSession(listOf(reader.surface), object : CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(session: CameraCaptureSession) {
+                        session.setRepeatingRequest(request.build(), null, handler)
+                    }
+
+                    override fun onConfigureFailed(session: CameraCaptureSession) = done.countDown()
+                }, handler)
+            }
+
+            override fun onDisconnected(camera: CameraDevice) = done.countDown()
+            override fun onError(camera: CameraDevice, error: Int) = done.countDown()
+        }, handler)
+        done.await(30, TimeUnit.SECONDS)
+        device?.close()
+        reader.close()
+        thread.quitSafely()
+        val bytes = checkNotNull(jpeg) { "a câmera $id não entregou imagem" }
+        val full = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        val small = Bitmap.createScaledBitmap(full, 640, full.height * 640 / full.width, true)
+        val folder = File(context.getExternalFilesDir(null), "shots").apply { mkdirs() }
+        File(folder, "$name.jpg").outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 60, it) }
     }
 
     @Test

@@ -40,6 +40,7 @@ rodar 'br.capturasrt.TransmissaoTest#transmiteComAudio'
 rodar 'br.capturasrt.TransmissaoTest#semServidorMostraOMotivoNaTela'
 rodar 'br.capturasrt.TransmissaoTest#cameraDoCelularComTrocaAoVivo'
 rodar 'br.capturasrt.TransmissaoTest#resolucaoEscolhida'
+rodar 'br.capturasrt.TransmissaoTest#referenciaDasCameras'
 adb logcat -d > saida/logcat.txt
 sleep 3
 kill $R1 $R2 $R3 $R4
