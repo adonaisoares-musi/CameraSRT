@@ -173,18 +173,21 @@ class TransmissaoTest {
     private fun foto(manager: CameraManager, id: String, name: String) {
         val thread = HandlerThread("foto").also { it.start() }
         val handler = Handler(thread.looper)
-        val reader = ImageReader.newInstance(1280, 720, ImageFormat.JPEG, 2)
+        val sizes = manager.getCameraCharacteristics(id)
+            .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!.getOutputSizes(ImageFormat.JPEG)
+        val size = sizes.filter { it.width * 9 == it.height * 16 && it.width <= 1920 }.maxByOrNull { it.width }
+            ?: sizes.filter { it.width <= 1920 }.maxByOrNull { it.width * it.height }!!
+        passo("foto da câmera $id em $size; tamanhos: ${sizes.joinToString()}")
+        val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 4)
         val frames = AtomicInteger()
         val done = CountDownLatch(1)
         var jpeg: ByteArray? = null
         reader.setOnImageAvailableListener({ source ->
             source.acquireNextImage()?.use { image ->
                 // os primeiros quadros saem antes de a câmera ajustar a exposição
-                if (frames.incrementAndGet() == 10) {
-                    val buffer = image.planes[0].buffer
-                    jpeg = ByteArray(buffer.remaining()).also { buffer.get(it) }
-                    done.countDown()
-                }
+                val buffer = image.planes[0].buffer
+                jpeg = ByteArray(buffer.remaining()).also { buffer.get(it) }
+                if (frames.incrementAndGet() == 5) done.countDown()
             }
         }, handler)
         var device: CameraDevice? = null
@@ -199,14 +202,25 @@ class TransmissaoTest {
                         session.setRepeatingRequest(request.build(), null, handler)
                     }
 
-                    override fun onConfigureFailed(session: CameraCaptureSession) = done.countDown()
+                    override fun onConfigureFailed(session: CameraCaptureSession) {
+                        passo("câmera $id: configuração recusada")
+                        done.countDown()
+                    }
                 }, handler)
             }
 
-            override fun onDisconnected(camera: CameraDevice) = done.countDown()
-            override fun onError(camera: CameraDevice, error: Int) = done.countDown()
+            override fun onDisconnected(camera: CameraDevice) {
+                passo("câmera $id: desconectada")
+                done.countDown()
+            }
+
+            override fun onError(camera: CameraDevice, error: Int) {
+                passo("câmera $id: erro $error")
+                done.countDown()
+            }
         }, handler)
         done.await(30, TimeUnit.SECONDS)
+        passo("câmera $id: ${frames.get()} quadros")
         device?.close()
         reader.close()
         thread.quitSafely()
