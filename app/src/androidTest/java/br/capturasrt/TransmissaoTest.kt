@@ -30,7 +30,7 @@ class TransmissaoTest {
 
     @Test
     fun transmiteSemAudioComTelasEReinicio() {
-        open(port = 9000, audio = false).use { app ->
+        abrir(port = 9000, audio = false).use { app ->
             shot("1-parado")
             app.onActivity { it.screen.menuButton.performClick() }
             assertTrue(app.read { it.screen.isMenuOpen })
@@ -65,7 +65,7 @@ class TransmissaoTest {
 
     @Test
     fun transmiteComAudio() {
-        open(port = 9001, audio = true).use { app ->
+        abrir(port = 9001, audio = true).use { app ->
             app.tapRec()
             app.waitState(LiveState.LIVE)
             Thread.sleep(10000)
@@ -76,7 +76,7 @@ class TransmissaoTest {
 
     @Test
     fun semServidorMostraOMotivoNaTela() {
-        open(port = 9999, audio = false).use { app ->
+        abrir(port = 9999, audio = false).use { app ->
             app.tapRec()
             waitFor("aviso de falta de resposta") { app.status().contains("Sem resposta") }
             assertEquals(LiveState.CONNECTING, app.read { it.state })
@@ -86,7 +86,7 @@ class TransmissaoTest {
         }
     }
 
-    private fun open(port: Int, audio: Boolean): ActivityScenario<MainActivity> {
+    private fun abrir(port: Int, audio: Boolean): ActivityScenario<MainActivity> {
         context.getSharedPreferences("MainActivity", Context.MODE_PRIVATE).edit().clear()
             .putString("ip", "10.0.2.2")
             .putString("port", port.toString())
