@@ -35,7 +35,7 @@ rodar() {
   grep -q "^OK (" saida/t.txt || falhas=1
 }
 adb logcat -G 16M
-for vez in $(seq 1 14); do
+for vez in $(seq 1 30); do
   rodar 'br.capturasrt.TransmissaoTest#resolucaoEscolhida'
   grep -q "^OK (" saida/t.txt || break
 done
