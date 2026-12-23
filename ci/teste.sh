@@ -31,7 +31,7 @@ rodar() {
     echo "TRAVOU: $1"
     adb shell am force-stop br.capturasrt
   fi
-  grep -E "stack=|Error|Exception|^\s+at br\.|^OK \(|Tests run|Time:" saida/t.txt | head -30
+  grep -E "shortMsg|longMsg|stack=|Error|Exception|^\s+at br\.|^OK \(|Tests run|Time:" saida/t.txt | head -30
   grep -q "^OK (" saida/t.txt || falhas=1
 }
 rodar br.capturasrt.TallyTest
@@ -41,6 +41,7 @@ rodar 'br.capturasrt.TransmissaoTest#semServidorMostraOMotivoNaTela'
 rodar 'br.capturasrt.TransmissaoTest#cameraDoCelularComTrocaAoVivo'
 rodar 'br.capturasrt.TransmissaoTest#resolucaoEscolhida'
 rodar 'br.capturasrt.TransmissaoTest#referenciaDasCameras'
+for vez in 2 3 4 5 6; do rodar 'br.capturasrt.TransmissaoTest#resolucaoEscolhida'; done
 adb logcat -d > saida/logcat.txt
 sleep 3
 kill $R1 $R2 $R3 $R4
@@ -50,6 +51,9 @@ sleep 2
 echo "===== logcat ====="
 grep -E "AndroidRuntime|ANR in|TestRunner|CameraSRT|VideoEncoder: (stopped|Prepare)|SrtClient|SrtSender|CommandsManager|FATAL" saida/logcat.txt \
   | grep -v -E "wrote |SrtClient: *$|CommandsManager: " | tail -300
+
+echo "===== quedas ====="
+grep -E " F (DEBUG|libc) | E AndroidRuntime" saida/logcat.txt | head -90
 
 echo "===== ffmpeg ====="
 for f in saida/ffmpeg-*.log; do
