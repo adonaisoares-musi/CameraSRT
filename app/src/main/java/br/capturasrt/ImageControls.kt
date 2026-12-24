@@ -2,6 +2,7 @@ package br.capturasrt
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.graphics.RectF
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -28,6 +29,7 @@ private const val NO_LUT = "Nenhum"
 class ImageControls(
     context: Context,
     private val ui: AdjustUi,
+    private val overlay: PreviewOverlay,
     private val saved: SharedPreferences,
     private val fps: () -> Int,
     private val log: (String) -> Unit,
@@ -43,13 +45,17 @@ class ImageControls(
         val vibrance: Int = 0,
         val lut: String = "",
         val lutAmount: Int = 100,
+        val focus: FocusMode = FocusMode.AUTO,
+        /** Dioptrias, no foco manual. */
+        val focusDistance: Float = 0f,
     )
 
     var settings = Settings()
         private set
     private var key = ""
     private var camera: PhoneCamera? = null
-    private var source: PhoneCameraSource? = null
+    internal var source: PhoneCameraSource? = null
+        private set
     internal var metered: Metered? = null
         private set
     internal var gl: GlStreamInterface? = null
@@ -61,12 +67,18 @@ class ImageControls(
     private val main = Handler(Looper.getMainLooper())
     private var lutNames: List<String> = emptyList()
 
+    /** Onde o foco foi travado; vale só enquanto a câmera está em uso. */
+    internal var focusPoint = Focus()
+        private set
+    private var focusState = FocusState.SEARCHING
+
     private val sensor get() = camera?.manual
     private val manual get() = sensor != null && settings.iso != null
 
     init {
         ui.onButton = { if (ui.opened == it) close() else open(it) }
         ui.slider.onChange = ::onSlider
+        ui.onFocusMode = ::chooseFocus
         ui.reset.setOnClickListener { ui.opened?.let(::reset) }
         ui.lutPicker.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) =
@@ -91,6 +103,9 @@ class ImageControls(
             metered = it
             render()
         }
+        source?.onFocus = ::showFocus
+        focusPoint = Focus()
+        overlay.boxes = emptyList()
         lut = null
         loadLut()
         apply()
@@ -136,6 +151,7 @@ class ImageControls(
                 Manual(iso, shutter, settings.aperture)
             } else null
             source?.adjust(fixed, hardwareSteps(camera))
+            source?.setFocus(focusPoint.copy(mode = settings.focus, distance = settings.focusDistance))
         }
         render()
     }
@@ -153,11 +169,18 @@ class ImageControls(
         val onSensor = control in SENSOR_CONTROLS && sensor != null
         val note = when {
             onSensor -> "ISO, obturador e íris ficam manuais juntos. \"Auto\" devolve os três à câmera."
+            control == Control.FOCUS -> focusNote()
             control == Control.ISO -> "Ganho digital: 400 é a imagem como ela chega."
             control == Control.EXPOSURE && manual -> "ISO e obturador estão manuais: aqui a exposição é digital."
             else -> ""
         }
-        ui.open(control, if (onSensor) "Auto" else if (control == Control.LUT) "100%" else "Zerar", note)
+        val resetLabel = when {
+            control == Control.FOCUS -> ""
+            onSensor -> "Auto"
+            control == Control.LUT -> "100%"
+            else -> "Zerar"
+        }
+        ui.open(control, resetLabel, note)
         syncSlider()
         render()
     }
@@ -175,6 +198,10 @@ class ImageControls(
             Control.SATURATION -> ui.slider.setup((settings.saturation + 100) / 200f, 0.5f)
             Control.VIBRANCE -> ui.slider.setup((settings.vibrance + 100) / 200f, 0.5f)
             Control.LUT -> ui.slider.setup(settings.lutAmount / 100f, 0f)
+            Control.FOCUS -> {
+                val nearest = camera?.focus?.nearest ?: 0f
+                ui.slider.setup(if (nearest > 0f) 1 - settings.focusDistance / nearest else 1f, 0f)
+            }
             else -> {
                 val stops = stops(control)
                 val now = current(control)
@@ -193,6 +220,8 @@ class ImageControls(
             Control.SATURATION -> s.copy(saturation = (position * 200).roundToInt() - 100)
             Control.VIBRANCE -> s.copy(vibrance = (position * 200).roundToInt() - 100)
             Control.LUT -> s.copy(lutAmount = (position * 100).roundToInt())
+            // perto à esquerda, infinito à direita
+            Control.FOCUS -> s.copy(focus = FocusMode.MANUAL, focusDistance = (1 - position) * (camera?.focus?.nearest ?: 0f))
             else -> {
                 val stops = stops(control)
                 val value = stops[(position * (stops.size - 1)).roundToInt()]
@@ -209,6 +238,98 @@ class ImageControls(
             }
         }
         change(new, done)
+    }
+
+    // ---- foco ----
+
+    private fun chooseFocus(mode: FocusMode) {
+        // a lente continua onde estava; o controle parte dali
+        val distance = if (mode != FocusMode.MANUAL) settings.focusDistance else {
+            (source?.lensDistance ?: 0f).coerceIn(0f, camera?.focus?.nearest ?: 0f)
+        }
+        lockAt(0.5f, 0.5f, mode)
+        change(settings.copy(focus = mode, focusDistance = distance), true)
+        syncSlider()
+        render()
+    }
+
+    private fun lockAt(x: Float, y: Float, mode: FocusMode) {
+        focusPoint = Focus(x = x, y = y, touch = focusPoint.touch + 1)
+        focusState = FocusState.SEARCHING
+        showFocus(FocusInfo(focusState, emptyList(), -1), mode)
+    }
+
+    /** Toque na imagem: trava o foco ali, escolhe a pessoa ou fecha o painel aberto. */
+    fun tap(x: Float, y: Float) {
+        val limits = camera?.focus
+        val inside = x in 0f..1f && y in 0f..1f
+        val focusing = ui.opened == Control.FOCUS || ui.opened == null
+        if (limits == null || !inside || !focusing) return close()
+        when (settings.focus) {
+            FocusMode.PERSON -> if (source?.pickFace(x, y) != true && ui.opened != null) {
+                ui.setHint("Não encontrei um rosto aí. Toque sobre o rosto da pessoa.")
+            }
+            FocusMode.AREA -> {
+                lockAt(x, y, FocusMode.AREA)
+                apply()
+            }
+            FocusMode.AUTO -> if (ui.opened != null && limits.area) {
+                lockAt(x, y, FocusMode.AREA)
+                change(settings.copy(focus = FocusMode.AREA), true)
+            } else {
+                close()
+            }
+            FocusMode.MANUAL -> close()
+        }
+    }
+
+    private fun showFocus(info: FocusInfo) = showFocus(info, settings.focus)
+
+    internal fun showFocus(info: FocusInfo, mode: FocusMode) {
+        focusState = info.state
+        overlay.boxes = when (mode) {
+            FocusMode.AREA -> {
+                val color = when (info.state) {
+                    FocusState.SEARCHING -> PreviewOverlay.SEARCHING
+                    FocusState.LOCKED -> PreviewOverlay.LOCKED
+                    FocusState.FAILED -> PreviewOverlay.FAILED
+                }
+                val half = PhoneCameraSource.AREA_SIZE / 2
+                val tall = half * 16 / 9
+                val x = focusPoint.x.coerceIn(half, 1 - half)
+                val y = focusPoint.y.coerceIn(tall, 1 - tall)
+                listOf(PreviewOverlay.Box(RectF(x - half, y - tall, x + half, y + tall), color))
+            }
+            FocusMode.PERSON -> info.faces.mapIndexed { i, face ->
+                PreviewOverlay.Box(face, if (i == info.target) PreviewOverlay.LOCKED else 0x99FFFFFF.toInt())
+            }
+            else -> emptyList()
+        }
+        if (ui.opened == Control.FOCUS) ui.setHint(focusNote(mode))
+    }
+
+    private fun focusNote(mode: FocusMode = settings.focus) = when (mode) {
+        FocusMode.AUTO -> if (camera?.focus?.area == true) "Toque na imagem para travar o foco em um ponto." else ""
+        FocusMode.AREA -> when (focusState) {
+            FocusState.SEARCHING -> "Focando…"
+            FocusState.LOCKED -> "Foco travado. Toque em outro ponto para mudar."
+            FocusState.FAILED -> "A câmera não conseguiu focar aí. Tente um ponto com mais contraste."
+        }
+        FocusMode.PERSON ->
+            if (focusState == FocusState.LOCKED) "Seguindo o rosto em verde. Toque em outro rosto para trocar."
+            else "Procurando um rosto…"
+        FocusMode.MANUAL -> "Esquerda: perto. Direita: longe."
+    }
+
+    private fun distanceText(): String {
+        val limits = camera?.focus ?: return ""
+        val distance = settings.focusDistance
+        return when {
+            distance < 0.01f -> "∞"
+            !limits.metric -> "${((1 - distance / limits.nearest) * 100).roundToInt()}%"
+            distance > 1f -> "${(100 / distance).roundToInt()} cm"
+            else -> "%.1f m".format(1 / distance)
+        }
     }
 
     /** Sai do automático mantendo a exposição que a câmera estava usando (a compensação já está nela). */
@@ -270,6 +391,9 @@ class ImageControls(
         val s = settings
         val limits = sensor
         ui.setAvailable(Control.SHUTTER, limits != null)
+        val focus = camera?.focus
+        ui.setAvailable(Control.FOCUS, focus != null)
+        if (ui.opened == Control.FOCUS && focus != null) ui.setFocusMode(s.focus, focus::allows)
         ui.setAvailable(Control.APERTURE, limits != null && limits.apertures.size > 1)
         for (control in Control.entries) {
             val auto = control in SENSOR_CONTROLS && limits != null && !manual
@@ -282,6 +406,7 @@ class ImageControls(
                 Control.SATURATION -> s.saturation != 0
                 Control.VIBRANCE -> s.vibrance != 0
                 Control.LUT -> s.lut.isNotEmpty()
+                Control.FOCUS -> s.focus != FocusMode.AUTO
             }
             ui.setButton(control, text, changed)
             if (ui.opened == control) ui.setValue(if (auto && text != "Auto") "Auto · $text" else text)
@@ -290,6 +415,7 @@ class ImageControls(
 
     private fun text(control: Control): String = when (control) {
         Control.EXPOSURE -> signed(settings.ev)
+        Control.FOCUS -> if (settings.focus == FocusMode.MANUAL) distanceText() else settings.focus.label
         Control.ISO -> current(control).roundToInt().toString()
         Control.SHUTTER -> "1/${current(control).roundToInt()}"
         Control.APERTURE -> "f/%.1f".format(current(control))
@@ -388,6 +514,9 @@ class ImageControls(
         val json = JSONObject()
             .put("ev", s.ev.toDouble()).put("saturation", s.saturation).put("vibrance", s.vibrance)
             .put("lut", s.lut).put("lutAmount", s.lutAmount)
+            .put("focusDistance", s.focusDistance.toDouble())
+            // a área travada não é guardada: ao reabrir, a cena já é outra
+            .put("focus", (if (s.focus == FocusMode.AREA) FocusMode.AUTO else s.focus).name)
         s.iso?.let { json.put("iso", it) }
         s.shutter?.let { json.put("shutter", it) }
         s.aperture?.let { json.put("aperture", it.toDouble()) }
@@ -405,11 +534,14 @@ class ImageControls(
             vibrance = json.optInt("vibrance"),
             lut = json.optString("lut"),
             lutAmount = json.optInt("lutAmount", 100),
+            focus = FocusMode.entries.firstOrNull { it.name == json.optString("focus") } ?: FocusMode.AUTO,
+            focusDistance = json.optDouble("focusDistance", 0.0).toFloat(),
         )
     }.getOrDefault(Settings())
 
     fun release() {
         source?.onMetered = null
+        source?.onFocus = null
         main.removeCallbacksAndMessages(null)
         worker.shutdown()
     }

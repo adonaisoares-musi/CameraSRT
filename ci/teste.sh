@@ -36,6 +36,7 @@ rodar() {
   grep -q "^OK (" saida/t.txt || falhas=1
 }
 rodar br.capturasrt.TallyTest
+rodar br.capturasrt.FocoTest
 rodar 'br.capturasrt.TransmissaoTest#transmiteSemAudioComTelasEReinicio'
 rodar 'br.capturasrt.TransmissaoTest#transmiteComAudio'
 rodar 'br.capturasrt.TransmissaoTest#semServidorMostraOMotivoNaTela'
@@ -44,6 +45,8 @@ rodar 'br.capturasrt.TransmissaoTest#resolucaoEscolhida'
 rodar 'br.capturasrt.TransmissaoTest#referenciaDasCameras'
 rodar 'br.capturasrt.TransmissaoTest#ajustesDeImagemELut'
 rodar 'br.capturasrt.TransmissaoTest#controleManualDaCamera'
+rodar 'br.capturasrt.TransmissaoTest#grades'
+rodar 'br.capturasrt.TransmissaoTest#focoDasCameras'
 adb logcat -d > saida/logcat.txt
 sleep 3
 kill $R1 $R2 $R3 $R4 $R5

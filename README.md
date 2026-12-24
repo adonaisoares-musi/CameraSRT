@@ -66,8 +66,18 @@ para fechar. Cada câmera guarda os próprios ajustes, e tudo pode ser mudado du
   permitir. O Android só libera isso com a exposição automática desligada, então os três ficam
   manuais juntos; "Auto" devolve o controle à câmera. A íris só aparece se a lente tiver mais de uma abertura.
 - Na placa de captura não há sensor: o **ISO** é um ganho digital, e 400 é a imagem como ela chega.
+- **FOCO** (câmeras do celular com foco ajustável):
+  - *Auto*: contínuo na cena toda. Com o painel aberto, um toque na imagem trava o foco naquele ponto.
+  - *Área*: foca no ponto tocado e trava (verde: travado; vermelho: não conseguiu). Toque em outro ponto para mudar.
+  - *Pessoa*: segue o rosto marcado em verde; toque em outro rosto para trocar. Depende de a câmera detectar
+    rostos: de costas, o foco fica onde a pessoa estava por alguns segundos e depois volta à cena toda.
+  - *Manual*: controle deslizante de perto (esquerda) a infinito (direita).
 - **SAT** e **VIB**: saturação e vibração (a vibração age mais nas cores apagadas).
 - **LUT**: importa arquivos `.cube` (3D ou 1D) e ajusta a intensidade. Importe com a transmissão parada.
+
+## Grades
+
+No menu, em **Grade na tela**: regra dos terços, com ou sem diagonais. Aparece só no celular, não no OBS.
 
 ## Se não transmitir
 

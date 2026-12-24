@@ -18,7 +18,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.util.Log
 import android.widget.Spinner
 import androidx.test.core.app.ActivityScenario
@@ -406,6 +409,103 @@ class TransmissaoTest {
                 zerar(Control.ISO)
                 assertEquals(null, main { it.controls.settings.shutter })
             }
+            escolher({ it.camera }, "Placa")
+            passo("fechando")
+        }
+    }
+
+    // ---- foco e grades ----
+
+    /** Toque de verdade na tela, em fração da prévia. */
+    private fun tocar(x: Float, y: Float) {
+        main {
+            val at = IntArray(2)
+            val origin = IntArray(2)
+            it.screen.overlay.getLocationInWindow(at)
+            it.screen.root.getLocationInWindow(origin)
+            val px = at[0] - origin[0] + x * it.screen.overlay.width
+            val py = at[1] - origin[1] + y * it.screen.overlay.height
+            val now = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(now, now, action, px, py, 0)
+                it.screen.root.dispatchTouchEvent(event)
+                event.recycle()
+            }
+        }
+        Thread.sleep(300)
+    }
+
+    @Test
+    fun grades() {
+        abrir(port = 9007, audio = false).use {
+            escolher({ it.grid }, "Regra dos terços")
+            assertEquals(Grid.THIRDS, main { it.screen.overlay.grid })
+            shot("18-tercos")
+            escolher({ it.grid }, "Regra dos terços com diagonais")
+            assertEquals(Grid.THIRDS_DIAGONALS, main { it.screen.overlay.grid })
+            shot("19-tercos-diagonais")
+            assertFalse("a placa não tem foco", main { it.screen.adjust.isAvailable(Control.FOCUS) })
+            escolher({ it.grid }, "Desligada")
+            assertEquals(Grid.NONE, main { it.screen.overlay.grid })
+            passo("fechando")
+        }
+    }
+
+    @Test
+    fun focoDasCameras() {
+        abrir(port = 9007, audio = false).use {
+            for (nome in listOf("Traseira", "Frontal")) {
+                val camera = Cameras.phoneCameras(context).first { it.name.startsWith(nome) }
+                val focus = camera.focus
+                passo("foco de $nome: $focus, sensor ${camera.sensorArea}")
+                escolher({ it.camera }, nome)
+                assertEquals(focus != null, main { it.screen.adjust.isAvailable(Control.FOCUS) })
+                if (focus == null) continue
+                main { it.screen.adjust.button(Control.FOCUS).performClick() }
+                assertEquals(FocusMode.AUTO, main { it.controls.settings.focus })
+
+                if (focus.allows(FocusMode.AREA)) {
+                    tocar(0.7f, 0.3f)
+                    assertEquals(FocusMode.AREA, main { it.controls.settings.focus })
+                    val ponto = main { it.controls.focusPoint }
+                    assertEquals(0.7f, ponto.x, 0.01f)
+                    assertEquals(0.3f, ponto.y, 0.01f)
+                    waitFor("fim da busca de foco") { main { it.screen.overlay.boxes.single().color } != PreviewOverlay.SEARCHING }
+                    passo("$nome travou: ${main { it.screen.overlay.boxes.single().color } == PreviewOverlay.LOCKED}")
+                    shot("20-foco-area-${nome.lowercase()}")
+                    // com o painel fechado, o toque ainda muda o ponto
+                    main { it.screen.adjust.button(Control.FOCUS).performClick() }
+                    tocar(0.4f, 0.6f)
+                    assertEquals(0.4f, main { it.controls.focusPoint.x }, 0.01f)
+                    main { it.screen.adjust.button(Control.FOCUS).performClick() }
+                }
+                if (focus.allows(FocusMode.PERSON)) {
+                    main { it.screen.adjust.focusChip(FocusMode.PERSON).performClick() }
+                    Thread.sleep(3000)
+                    shot("21-foco-pessoa-${nome.lowercase()}")
+                }
+                if (focus.allows(FocusMode.MANUAL)) {
+                    main { it.screen.adjust.focusChip(FocusMode.MANUAL).performClick() }
+                    for (position in listOf(0f, 0.5f, 1f)) {
+                        main { it.screen.adjust.slider.moveTo(position, true) }
+                        Thread.sleep(1500)
+                        val pedido = main { it.controls.settings.focusDistance }
+                        val lente = main { it.controls.source?.lensDistance }
+                        passo("$nome foco manual $position: pedido $pedido, lente $lente")
+                        assertEquals(focus.nearest * (1 - position), pedido, 0.01f)
+                        assertEquals(pedido, lente!!, 0.1f)
+                        if (position == 0.5f) shot("22-foco-manual-${nome.lowercase()}")
+                    }
+                }
+                main { it.screen.adjust.focusChip(FocusMode.AUTO).performClick() }
+                assertTrue(main { it.screen.overlay.boxes.isEmpty() })
+            }
+            // o emulador não tem rostos: confere só o desenho das marcações
+            main {
+                val faces = listOf(RectF(0.2f, 0.2f, 0.32f, 0.45f), RectF(0.6f, 0.25f, 0.75f, 0.55f))
+                it.controls.showFocus(FocusInfo(FocusState.LOCKED, faces, 1), FocusMode.PERSON)
+            }
+            shot("23-rostos")
             escolher({ it.camera }, "Placa")
             passo("fechando")
         }

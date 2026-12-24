@@ -1,5 +1,6 @@
 package br.capturasrt
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -26,6 +27,7 @@ import android.widget.Switch
 import android.widget.TextView
 
 /** Toda a parte visual: prévia em tela cheia, botão REC, menu flutuante e tally. */
+@SuppressLint("ClickableViewAccessibility")
 class Screen(private val context: Context) {
 
     private val density = context.resources.displayMetrics.density
@@ -44,7 +46,9 @@ class Screen(private val context: Context) {
     val rec = RecButton(context)
     /** Ajustes de imagem, na lateral esquerda. */
     val adjust = AdjustUi(context)
-    var onPreviewTap: () -> Unit = {}
+    /** Ponto tocado, em fração da prévia; pode cair fora de 0 a 1, nas barras pretas. */
+    var onPreviewTap: (Float, Float) -> Unit = { _, _ -> }
+    val overlay = PreviewOverlay(context)
     var onMenuClosed: () -> Unit = {}
 
     private val column = LinearLayout(context).apply {
@@ -55,6 +59,7 @@ class Screen(private val context: Context) {
     init { title("Vídeo") }
     val camera = spinner("Câmera", listOf(CARD_NAME))
     val resolution = spinner("Resolução e FPS", listOf("1080p 30 fps"))
+    val grid = spinner("Grade na tela (não vai para o OBS)", Grid.entries.map { it.label })
     init { title("Transmissão") }
     val ip = input("IP do computador (OBS)", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI, "192.168.0.10")
     val port = input("Porta SRT", InputType.TYPE_CLASS_NUMBER, "9000")
@@ -95,10 +100,21 @@ class Screen(private val context: Context) {
                 val pw = minOf(w, h * 16 / 9)
                 val ph = pw * 9 / 16
                 preview.layout((w - pw) / 2, (h - ph) / 2, (w + pw) / 2, (h + ph) / 2)
+                overlay.layout(preview.left, preview.top, preview.right, preview.bottom)
             }
         }
         frame.addView(preview)
-        frame.setOnClickListener { onPreviewTap() }
+        frame.addView(overlay)
+        var touchX = 0f
+        var touchY = 0f
+        frame.setOnTouchListener { _, event ->
+            touchX = event.x
+            touchY = event.y
+            false // o toque em si continua sendo tratado pelo clique abaixo
+        }
+        frame.setOnClickListener {
+            if (preview.width > 0) onPreviewTap((touchX - preview.left) / preview.width, (touchY - preview.top) / preview.height)
+        }
         root.addView(frame, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
         border.visibility = View.GONE

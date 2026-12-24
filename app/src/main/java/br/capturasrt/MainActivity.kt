@@ -114,10 +114,10 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         setContentView(screen.root)
         loadSettings()
         controls = ImageControls(
-            this, screen.adjust, getPreferences(Context.MODE_PRIVATE),
+            this, screen.adjust, screen.overlay, getPreferences(Context.MODE_PRIVATE),
             fps = { mode.fps }, log = ::log, warn = ::fail,
         )
-        screen.onPreviewTap = { controls.close() }
+        screen.onPreviewTap = { x, y -> controls.tap(x, y) }
         screen.adjust.importLut.setOnClickListener { pickLuts() }
         screen.adjust.deleteLut.setOnClickListener { confirmDeleteLut() }
 
@@ -145,6 +145,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         screen.resolution.onItemSelectedListener = onSelect(::selectMode)
         screen.codec.onItemSelectedListener = onSelect { if (state == LiveState.IDLE && stream != null) refreshModes() }
         screen.quality.onItemSelectedListener = onSelect { updateQualityLabels() }
+        screen.grid.onItemSelectedListener = onSelect { screen.overlay.grid = Grid.entries[it] }
         watchRotation()
 
         log("App $version em ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")
@@ -635,6 +636,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         screen.codec.setSelection(saved.getInt("codec", 0))
         screen.quality.setSelection(saved.getInt("quality", 0))
         screen.latency.setSelection(saved.getInt("latency", 0))
+        screen.grid.setSelection(saved.getInt("grid", 0).coerceIn(Grid.entries.indices))
         screen.tally.isChecked = saved.getBoolean("tally", false)
         screen.obsPort.setText(saved.getString("obsPort", "4455"))
         screen.obsPassword.setText(saved.getString("obsPassword", ""))
@@ -651,6 +653,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
             .putInt("codec", screen.codec.selectedItemPosition)
             .putInt("quality", screen.quality.selectedItemPosition)
             .putInt("latency", screen.latency.selectedItemPosition)
+            .putInt("grid", screen.grid.selectedItemPosition)
             .putBoolean("tally", screen.tally.isChecked)
             .putString("obsPort", screen.obsPort.text.toString())
             .putString("obsPassword", screen.obsPassword.text.toString())
@@ -709,6 +712,12 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
                 if (limits == null) "  sem ISO e obturador manuais"
                 else "  manual: ISO ${limits.iso.lower} a ${limits.iso.upper}, obturador ${limits.shutter.lower / 1000} a " +
                     "${limits.shutter.upper / 1000} µs, abertura ${limits.apertures.joinToString { "f/$it" }}"
+            )
+            val focus = camera.focus
+            appendLine(
+                if (focus == null) "  foco fixo"
+                else "  foco: " + FocusMode.entries.filter(focus::allows).joinToString { it.label } +
+                    ", mais perto ${focus.nearest} dioptrias, em metros: ${if (focus.metric) "sim" else "não"}"
             )
             if (camera.slowMotion.isNotEmpty()) appendLine("  só em câmera lenta: ${camera.slowMotion}")
         }

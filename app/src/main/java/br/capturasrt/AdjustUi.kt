@@ -25,6 +25,7 @@ enum class Control(val short: String, val title: String) {
     ISO("ISO", "ISO"),
     SHUTTER("OBT", "Obturador"),
     APERTURE("ÍRIS", "Abertura do diafragma"),
+    FOCUS("FOCO", "Foco"),
     SATURATION("SAT", "Saturação"),
     VIBRANCE("VIB", "Vibração"),
     LUT("LUT", "LUT"),
@@ -46,6 +47,11 @@ class AdjustUi(private val context: Context) {
     val lutPicker = Spinner(context)
     val importLut = action("Importar .cube")
     val deleteLut = action("Excluir")
+    private val focusRow = LinearLayout(context)
+    private val focusModes = FocusMode.entries.associateWith { mode ->
+        action(mode.label).apply { setOnClickListener { onFocusMode(mode) } }
+    }
+    var onFocusMode: (FocusMode) -> Unit = {}
     private val title = TextView(context)
     private val value = TextView(context)
     private val hint = TextView(context)
@@ -93,11 +99,33 @@ class AdjustUi(private val context: Context) {
         lutRow.addView(deleteLut, LinearLayout.LayoutParams(WRAP_CONTENT, dp(38)).apply { leftMargin = dp(8) })
         panel.addView(lutRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
+        focusModes.values.forEachIndexed { i, chip ->
+            focusRow.addView(chip, LinearLayout.LayoutParams(0, dp(40), 1f).apply { if (i > 0) leftMargin = dp(8) })
+        }
+        panel.addView(focusRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+
         panel.addView(slider, LinearLayout.LayoutParams(MATCH_PARENT, dp(48)))
 
         hint.setTextColor(MUTED)
         hint.textSize = 12f
         panel.addView(hint)
+    }
+
+    /** Botões de modo de foco que a câmera aceita, com o atual marcado. O controle só serve ao manual. */
+    fun setFocusMode(current: FocusMode, allowed: (FocusMode) -> Boolean) {
+        focusModes.forEach { (mode, chip) ->
+            chip.visibility = if (allowed(mode)) View.VISIBLE else View.GONE
+            chip.setTextColor(if (mode == current) Color.BLACK else Color.WHITE)
+            chip.background = box(if (mode == current) ACTIVE else 0xFF3A3A3C.toInt(), 10)
+        }
+        slider.visibility = if (current == FocusMode.MANUAL) View.VISIBLE else View.GONE
+    }
+
+    fun focusChip(mode: FocusMode): View = focusModes.getValue(mode)
+
+    fun setHint(note: String) {
+        hint.text = note
+        hint.visibility = if (note.isEmpty()) View.GONE else View.VISIBLE
     }
 
     /** Texto do botão; [changed] destaca o que está fora do padrão. */
@@ -120,8 +148,10 @@ class AdjustUi(private val context: Context) {
         opened = control
         title.text = control.title
         reset.text = resetLabel
-        hint.text = note
-        hint.visibility = if (note.isEmpty()) View.GONE else View.VISIBLE
+        setHint(note)
+        reset.visibility = if (resetLabel.isEmpty()) View.GONE else View.VISIBLE
+        slider.visibility = View.VISIBLE
+        focusRow.visibility = if (control == Control.FOCUS) View.VISIBLE else View.GONE
         lutRow.visibility = if (control == Control.LUT) View.VISIBLE else View.GONE
         panel.visibility = View.VISIBLE
         onOpenChange(true)

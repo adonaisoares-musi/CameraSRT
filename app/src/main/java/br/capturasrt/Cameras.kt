@@ -1,6 +1,7 @@
 package br.capturasrt
 
 import android.content.Context
+import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -34,6 +35,11 @@ data class PhoneCamera(
     val evStep: Float,
     /** Limites do controle manual; nulo se a câmera não permite. */
     val manual: ManualLimits?,
+    /** Nulo se a lente é de foco fixo. */
+    val focus: FocusLimits?,
+    /** Área do sensor em que o foco é informado, e quanto ele está girado no aparelho. */
+    val sensorArea: Rect,
+    val sensorOrientation: Int,
 )
 
 data class ManualLimits(val iso: Range<Int>, val shutter: Range<Long>, val apertures: List<Float>)
@@ -125,8 +131,24 @@ object Cameras {
             id, name, front, modes, ranges, continuous, slow,
             info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE),
             info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f,
-            manual,
+            manual, readFocus(info, focusModes),
+            info.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: Rect(0, 0, 1920, 1080),
+            info.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90,
         )
+    }
+
+    private fun readFocus(info: CameraCharacteristics, modes: IntArray): FocusLimits? {
+        val nearest = info.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+        val calibration = info.get(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION)
+        val areas = info.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0
+        val faceModes = info.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES) ?: intArrayOf()
+        val limits = FocusLimits(
+            nearest = if (CameraCharacteristics.CONTROL_AF_MODE_OFF in modes) nearest else 0f,
+            metric = calibration != null && calibration != CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED,
+            area = areas > 0 && CameraCharacteristics.CONTROL_AF_MODE_AUTO in modes,
+            faceMode = faceModes.filter { it != CameraCharacteristics.STATISTICS_FACE_DETECT_MODE_OFF }.maxOrNull(),
+        )
+        return limits.takeIf { it.area || it.nearest > 0f }
     }
 
     fun mime(h265: Boolean) = if (h265) "video/hevc" else "video/avc"
