@@ -451,6 +451,8 @@ class TransmissaoTest {
         }
     }
 
+    private fun cor() = main { it.screen.marks.boxes.single().color }
+
     @Test
     fun focoDasCameras() {
         abrir(port = 9007, audio = false).use {
@@ -470,8 +472,21 @@ class TransmissaoTest {
                     val ponto = main { it.controls.focusPoint }
                     assertEquals(0.7f, ponto.x, 0.01f)
                     assertEquals(0.3f, ponto.y, 0.01f)
-                    waitFor("fim da busca de foco") { main { it.screen.marks.boxes.single().color } != PreviewOverlay.SEARCHING }
-                    passo("$nome travou: ${main { it.screen.marks.boxes.single().color } == PreviewOverlay.LOCKED}")
+                    // a câmera virtual sorteia se o foco dá certo, então tenta algumas vezes
+                    var travou = false
+                    for (vez in 1..15) {
+                        waitFor("fim da busca de foco") { cor() != PreviewOverlay.SEARCHING }
+                        travou = cor() == PreviewOverlay.LOCKED
+                        passo("$nome toque $vez, travou: $travou")
+                        if (travou) break
+                        tocar(0.7f, 0.3f)
+                    }
+                    assertTrue("o foco nunca travou", travou)
+                    ajustar(Control.EXPOSURE, 0.6f)
+                    Thread.sleep(2000)
+                    assertEquals("a trava não resistiu ao ajuste", PreviewOverlay.LOCKED, cor())
+                    zerar(Control.EXPOSURE)
+                    main { it.screen.adjust.button(Control.FOCUS).performClick() }
                     shot("20-foco-area-${nome.lowercase()}")
                     // com o painel fechado, o toque ainda muda o ponto
                     main { it.screen.adjust.button(Control.FOCUS).performClick() }

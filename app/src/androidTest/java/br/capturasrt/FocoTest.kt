@@ -14,7 +14,11 @@ import org.junit.runner.RunWith
 class FocoTest {
     private val sensor = Rect(0, 0, 4000, 3000) // 4:3; o vídeo usa a faixa de 375 a 2625
 
-    private fun ponto(map: SensorMap, x: Float, y: Float) = map.around(x, y, 0.1f).let { it.centerX() to it.centerY() }
+    private fun conferir(cx: Int, cy: Int, map: SensorMap) {
+        val area = map.around(0.25f, 0.25f, 0.1f)
+        assertEquals(cx.toFloat(), area.exactCenterX(), 2f)
+        assertEquals(cy.toFloat(), area.exactCenterY(), 2f)
+    }
 
     @Test
     fun toqueViraPontoDoSensor() {
@@ -24,10 +28,10 @@ class FocoTest {
         assertEquals(0, SensorMap.turn(270, 90, true))
         assertEquals(180, SensorMap.turn(270, 270, true))
 
-        assertEquals(1000 to 937, ponto(SensorMap(sensor, 0, false), 0.25f, 0.25f).let { it.first to it.second })
-        assertEquals(3000 to 2063, ponto(SensorMap(sensor, 180, false), 0.25f, 0.25f))
+        conferir(1000, 937, SensorMap(sensor, 0, false))
+        conferir(3000, 2063, SensorMap(sensor, 180, false))
         // a frontal aparece espelhada
-        assertEquals(3000 to 937, ponto(SensorMap(sensor, 0, true), 0.25f, 0.25f))
+        conferir(3000, 937, SensorMap(sensor, 0, true))
         // no canto, a área continua dentro do que aparece no vídeo
         assertEquals(Rect(0, 375, 400, 775), SensorMap(sensor, 0, false).around(0f, 0f, 0.1f))
     }

@@ -106,8 +106,10 @@ class AdjustUi(private val context: Context) {
 
         panel.addView(slider, LinearLayout.LayoutParams(MATCH_PARENT, dp(48)))
 
-        hint.setTextColor(MUTED)
+        hint.setTextColor(Color.WHITE)
         hint.textSize = 12f
+        hint.setShadowLayer(3 * density, 0f, 0f, Color.BLACK)
+        hint.setPadding(0, dp(6), 0, 0)
         panel.addView(hint)
     }
 
