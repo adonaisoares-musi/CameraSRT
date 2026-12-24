@@ -7,14 +7,23 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Range
 import android.view.Display
 import android.view.Surface
 import com.pedro.encoder.input.sources.OrientationConfig
 import com.pedro.encoder.input.sources.video.VideoSource
+
+/** Exposição fixa, com o automático desligado. Obturador em nanossegundos. */
+data class Manual(val iso: Int, val shutter: Long, val aperture: Float?)
+
+/** O que a câmera usou de fato num quadro. */
+data class Metered(val iso: Int, val shutter: Long, val aperture: Float?)
 
 /** Uma câmera do próprio celular, na resolução e fps escolhidos. Tudo roda na thread da tela. */
 class PhoneCameraSource(
@@ -28,6 +37,61 @@ class PhoneCameraSource(
     private var device: CameraDevice? = null
     /** Superfície da abertura atual; nula quando parada. */
     private var output: Surface? = null
+    private var session: CameraCaptureSession? = null
+    private var request: CaptureRequest.Builder? = null
+
+    private var manual: Manual? = null
+    private var evSteps = 0
+    private var adjustPending = false
+    private var lastMetered = 0L
+    var onMetered: ((Metered) -> Unit)? = null
+
+    /** Muda a exposição sem reabrir a câmera; [manual] nulo deixa no automático com [evSteps] de compensação. */
+    fun adjust(manual: Manual?, evSteps: Int) {
+        if (manual == this.manual && evSteps == this.evSteps) return
+        this.manual = manual
+        this.evSteps = evSteps
+        // o dedo no controle gera dezenas de mudanças por segundo: junta as próximas numa só
+        if (adjustPending) return
+        adjustPending = true
+        main.postDelayed({
+            adjustPending = false
+            try {
+                repeat()
+            } catch (e: Exception) {
+                onError("A câmera não aceitou o ajuste: ${e.message}")
+            }
+        }, 40)
+    }
+
+    private fun repeat() {
+        val session = session ?: return
+        val request = request ?: return
+        val fixed = manual
+        if (fixed == null) {
+            request.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            request.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evSteps)
+        } else {
+            val frame = 1_000_000_000L / fps
+            request.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+            request.set(CaptureRequest.SENSOR_SENSITIVITY, fixed.iso)
+            request.set(CaptureRequest.SENSOR_EXPOSURE_TIME, fixed.shutter.coerceAtMost(frame))
+            request.set(CaptureRequest.SENSOR_FRAME_DURATION, frame)
+            if (fixed.aperture != null) request.set(CaptureRequest.LENS_APERTURE, fixed.aperture)
+        }
+        session.setRepeatingRequest(request.build(), results, main)
+    }
+
+    private val results = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(from: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+            val now = SystemClock.uptimeMillis()
+            if (from !== session || now - lastMetered < 400) return
+            lastMetered = now
+            val iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: return
+            val shutter = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.takeIf { it > 0 } ?: return
+            onMetered?.invoke(Metered(iso, shutter, result.get(CaptureResult.LENS_APERTURE)))
+        }
+    }
 
     override fun create(width: Int, height: Int, fps: Int, rotation: Int) = true
 
@@ -74,10 +138,12 @@ class PhoneCameraSource(
             }
             @Suppress("DEPRECATION")
             opened.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
-                override fun onConfigured(session: CameraCaptureSession) {
+                override fun onConfigured(configured: CameraCaptureSession) {
                     if (output !== surface) return
                     try {
-                        session.setRepeatingRequest(request.build(), null, main)
+                        this@PhoneCameraSource.request = request
+                        session = configured
+                        repeat()
                     } catch (e: Exception) {
                         fail(surface, opened, "$refused: ${e.message}", attempts)
                     }
@@ -99,6 +165,7 @@ class PhoneCameraSource(
         opened?.close()
         if (output !== surface) return
         device = null
+        session = null
         if (attempts > 1) {
             main.postDelayed({ connect(surface, attempts - 1) }, 500)
         } else {
@@ -110,6 +177,7 @@ class PhoneCameraSource(
     override fun stop() {
         val surface = output ?: return
         output = null
+        session = null
         device?.close()
         device = null
         surface.release()

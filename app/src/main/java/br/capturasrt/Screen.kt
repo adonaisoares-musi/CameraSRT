@@ -42,6 +42,9 @@ class Screen(private val context: Context) {
     private val panel = ScrollView(context)
     val menuButton = TextView(context)
     val rec = RecButton(context)
+    /** Ajustes de imagem, na lateral esquerda. */
+    val adjust = AdjustUi(context)
+    var onPreviewTap: () -> Unit = {}
     var onMenuClosed: () -> Unit = {}
 
     private val column = LinearLayout(context).apply {
@@ -95,6 +98,7 @@ class Screen(private val context: Context) {
             }
         }
         frame.addView(preview)
+        frame.setOnClickListener { onPreviewTap() }
         root.addView(frame, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
         border.visibility = View.GONE
@@ -120,8 +124,17 @@ class Screen(private val context: Context) {
         status.background = rounded(0x99000000.toInt(), 10)
         status.maxWidth = (context.resources.displayMetrics.widthPixels * 0.7f).toInt()
         status.maxLines = 5
-        root.addView(status, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
-            setMargins(dp(22), 0, 0, dp(16))
+
+        root.addView(adjust.column, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+            setMargins(dp(16), dp(56), 0, dp(6))
+        })
+
+        // embaixo, ao lado dos botões: o aviso e, quando aberto, o painel de ajuste
+        val bottom = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        bottom.addView(status, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        bottom.addView(adjust.panel, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        root.addView(bottom, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
+            setMargins(dp(92), 0, dp(112), dp(14))
         })
 
         // camada que recebe o toque fora do menu

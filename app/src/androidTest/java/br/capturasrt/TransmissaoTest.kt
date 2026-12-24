@@ -10,6 +10,7 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.display.DisplayManager
 import android.media.ImageReader
+import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.Display
@@ -241,6 +242,168 @@ class TransmissaoTest {
             Thread.sleep(8000)
             tapRec()
             waitState(LiveState.IDLE)
+            passo("fechando")
+        }
+    }
+
+    // ---- ajustes de imagem ----
+
+    /** Cor de cada barra da imagem que vai para o codificador, já com os ajustes. */
+    private fun barras(): List<IntArray> {
+        Thread.sleep(700)
+        val done = CountDownLatch(1)
+        var photo: Bitmap? = null
+        main { it.controls.gl!!.takePhoto { bitmap -> photo = bitmap; done.countDown() } }
+        assertTrue("sem imagem do codificador", done.await(10, TimeUnit.SECONDS))
+        val image = photo!!
+        return (0..5).map { i ->
+            val pixel = image.getPixel(image.width * (2 * i + 1) / 12, image.height / 10)
+            intArrayOf(Color.red(pixel), Color.green(pixel), Color.blue(pixel))
+        }
+    }
+
+    private fun ajustar(control: Control, position: Float) {
+        main {
+            if (it.screen.adjust.opened != control) it.screen.adjust.button(control).performClick()
+            it.screen.adjust.slider.moveTo(position, true)
+        }
+    }
+
+    private fun zerar(control: Control) = main {
+        if (it.screen.adjust.opened != control) it.screen.adjust.button(control).performClick()
+        it.screen.adjust.reset.performClick()
+    }
+
+    /** Refaz a conta fora da placa de vídeo e compara com o que saiu dela. */
+    private fun conferir(nome: String, original: List<IntArray>, conta: (DoubleArray) -> DoubleArray) {
+        val saiu = barras()
+        val esperado = original.map { cor ->
+            conta(DoubleArray(3) { cor[it] / 255.0 }).map { (it.coerceIn(0.0, 1.0) * 255).toInt() }
+        }
+        passo("$nome: saiu ${saiu.joinToString { it.joinToString("/") }} esperado ${esperado.joinToString { it.joinToString("/") }}")
+        saiu.zip(esperado).forEach { (a, b) ->
+            (0..2).forEach { assertTrue("$nome: ${a.toList()} em vez de $b", kotlin.math.abs(a[it] - b[it]) <= 5) }
+        }
+    }
+
+    private fun cores(c: DoubleArray, saturacao: Double, vibracao: Double): DoubleArray {
+        val luma = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722
+        val quanto = saturacao * (1 + vibracao * (1 - (c.max() - c.min())))
+        return DoubleArray(3) { luma + (c[it] - luma) * quanto }
+    }
+
+    private fun lut(nome: String, pontos: Int, cor: (Double, Double, Double) -> String): Uri {
+        val file = File(context.cacheDir, "$nome.cube")
+        file.printWriter().use { out ->
+            out.println("TITLE \"$nome\"\n# teste\nLUT_3D_SIZE $pontos")
+            val n = pontos - 1.0
+            for (b in 0 until pontos) for (g in 0 until pontos) for (r in 0 until pontos) out.println(cor(r / n, g / n, b / n))
+        }
+        return Uri.fromFile(file)
+    }
+
+    private fun importar(uri: Uri, nome: String) {
+        main { it.controls.importLuts(listOf(uri)) }
+        waitFor("LUT $nome") { main { it.controls.look().lut?.name } == nome }
+    }
+
+    @Test
+    fun ajustesDeImagemELut() {
+        File(context.filesDir, "luts").listFiles()?.forEach { it.delete() }
+        abrir(port = 9005, audio = false).use {
+            val original = barras()
+            assertFalse(main { it.screen.adjust.isAvailable(Control.SHUTTER) })
+
+            ajustar(Control.EXPOSURE, 4f / 6)
+            assertEquals(1f, main { it.controls.settings.ev })
+            conferir("exposição +1", original) { c -> DoubleArray(3) { c[it] * Math.pow(2.0, 1 / 2.2) } }
+            shot("13-exposicao")
+            ajustar(Control.EXPOSURE, 2f / 6)
+            conferir("exposição -1", original) { c -> DoubleArray(3) { c[it] * Math.pow(2.0, -1 / 2.2) } }
+            zerar(Control.EXPOSURE)
+            conferir("exposição zerada", original) { it }
+
+            ajustar(Control.ISO, 0.75f)
+            assertEquals(800, main { it.controls.settings.iso })
+            conferir("ISO 800", original) { c -> DoubleArray(3) { c[it] * Math.pow(2.0, 1 / 2.2) } }
+            zerar(Control.ISO)
+
+            ajustar(Control.SATURATION, 0f)
+            conferir("saturação -100", original) { cores(it, 0.0, 0.0) }
+            ajustar(Control.SATURATION, 0.25f)
+            conferir("saturação -50", original) { cores(it, 0.5, 0.0) }
+            ajustar(Control.VIBRANCE, 0.9f)
+            conferir("saturação -50 e vibração +80", original) { cores(it, 0.5, 0.8) }
+            zerar(Control.SATURATION)
+            zerar(Control.VIBRANCE)
+
+            main { it.controls.open(Control.LUT) }
+            importar(lut("Neutro", 33) { r, g, b -> "$r $g $b" }, "Neutro")
+            conferir("LUT neutro", original) { it }
+            importar(lut("Troca", 17) { r, g, b -> "$b ${g * g} $r" }, "Troca")
+            conferir("LUT troca", original) { c -> doubleArrayOf(c[2], c[1] * c[1], c[0]) }
+            shot("14-lut")
+            ajustar(Control.LUT, 0.5f)
+            conferir("LUT troca 50%", original) { c ->
+                doubleArrayOf((c[0] + c[2]) / 2, (c[1] + c[1] * c[1]) / 2, (c[0] + c[2]) / 2)
+            }
+
+            // arquivo que não é LUT: avisa e mantém o atual
+            val ruim = File(context.cacheDir, "ruim.cube").apply { writeText("isto não é um lut") }
+            main { it.controls.importLuts(listOf(Uri.fromFile(ruim))) }
+            waitFor("aviso de LUT inválido") { status().contains("não importado") }
+            assertEquals("Troca", main { it.controls.settings.lut })
+
+            // cada fonte guarda os próprios ajustes
+            escolher({ it.camera }, "Traseira")
+            assertEquals("", main { it.controls.settings.lut })
+            escolher({ it.camera }, "Placa")
+            waitFor("LUT de volta") { main { it.controls.look().lut?.name } == "Troca" }
+            assertEquals(50, main { it.controls.settings.lutAmount })
+            ajustar(Control.LUT, 1f)
+
+            // o ajuste também chega a quem recebe, e pode mudar ao vivo
+            tapRec()
+            waitState(LiveState.LIVE)
+            Thread.sleep(6000)
+            ajustar(Control.SATURATION, 0f)
+            shot("15-ajuste-ao-vivo")
+            Thread.sleep(6000)
+            tapRec()
+            waitState(LiveState.IDLE)
+            conferir("depois de parar", original) { c -> cores(doubleArrayOf(c[2], c[1] * c[1], c[0]), 0.0, 0.0) }
+            main { it.controls.deleteLut() }
+            assertEquals("", main { it.controls.settings.lut })
+            passo("fechando")
+        }
+    }
+
+    @Test
+    fun controleManualDaCamera() {
+        abrir(port = 9006, audio = false).use {
+            Cameras.phoneCameras(context).forEach { camera ->
+                passo("limites de ${camera.name}: ${camera.manual}, compensação ${camera.evRange} x ${camera.evStep}")
+            }
+            for (nome in listOf("Traseira", "Frontal")) {
+                escolher({ it.camera }, nome)
+                Thread.sleep(2000)
+                val limites = Cameras.phoneCameras(context).first { it.name.startsWith(nome) }.manual
+                passo("$nome medido: ${main { it.controls.metered }}")
+                assertEquals(limites != null, main { it.screen.adjust.isAvailable(Control.SHUTTER) })
+                if (limites == null) continue
+                ajustar(Control.ISO, 1f)
+                ajustar(Control.SHUTTER, 0.5f)
+                val pedido = main { it.controls.settings }
+                Thread.sleep(2500)
+                val usado = main { it.controls.metered }
+                passo("$nome pedido $pedido, usado $usado")
+                shot("16-manual-${nome.lowercase()}")
+                assertEquals(pedido.iso, usado?.iso)
+                assertEquals(pedido.shutter!!.toDouble(), usado!!.shutter.toDouble(), pedido.shutter!! * 0.05)
+                zerar(Control.ISO)
+                assertEquals(null, main { it.controls.settings.shutter })
+            }
+            escolher({ it.camera }, "Placa")
             passo("fechando")
         }
     }

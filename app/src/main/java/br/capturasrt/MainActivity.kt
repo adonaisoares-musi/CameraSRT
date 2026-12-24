@@ -3,9 +3,11 @@ package br.capturasrt
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.hardware.usb.UsbDevice
@@ -39,6 +41,7 @@ import java.util.Locale
 
 private const val TAG = "CameraSRT"
 private const val USB = "usb"
+private const val PICK_LUTS = 2
 private const val RED = 0xFFFF3B30.toInt()
 private const val GREEN = 0xFF30D158.toInt()
 private const val AMBER = 0xFFFFB000.toInt()
@@ -60,6 +63,9 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         private set
     private var stream: SrtStream? = null
     private var card: UvcSource? = null
+    private var phoneSource: PhoneCameraSource? = null
+    lateinit var controls: ImageControls
+        private set
     private var tally: ObsTally? = null
     private var tallyKey = ""
     private var tallyState = TallyState.OFF
@@ -107,6 +113,13 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         screen = Screen(this)
         setContentView(screen.root)
         loadSettings()
+        controls = ImageControls(
+            this, screen.adjust, getPreferences(Context.MODE_PRIVATE),
+            fps = { mode.fps }, log = ::log, warn = ::fail,
+        )
+        screen.onPreviewTap = { controls.close() }
+        screen.adjust.importLut.setOnClickListener { pickLuts() }
+        screen.adjust.deleteLut.setOnClickListener { confirmDeleteLut() }
 
         screen.preview.holder.addCallback(this)
         screen.rec.isEnabled = false
@@ -114,7 +127,12 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
             if (state == LiveState.IDLE) startStreaming() else stopStreaming("Parado")
         }
         screen.menuButton.setOnClickListener {
-            if (screen.isMenuOpen) screen.closeMenu() else screen.openMenu()
+            if (screen.isMenuOpen) {
+                screen.closeMenu()
+            } else {
+                controls.close()
+                screen.openMenu()
+            }
         }
         screen.onMenuClosed = {
             saveSettings()
@@ -153,6 +171,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         cameras = Cameras.phoneCameras(this)
         if (sourceKey != USB && cameras.none { it.id == sourceKey }) sourceKey = USB
         stream = SrtStream(this, this, makeSource(sourceKey), NoAudioSource()).also { it.forceBt709Color(true) }
+        controls.select(sourceKey, phone(sourceKey), phoneSource)
         screen.setItems(screen.camera, listOf(CARD_NAME) + cameras.map { it.name }, sourceIndex())
         refreshModes()
         screen.rec.isEnabled = true
@@ -174,6 +193,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
 
     private fun makeSource(key: String): VideoSource {
         val camera = phone(key)
+        phoneSource = null
         if (camera != null) {
             card = null
             sourceStatus = "Câmera: ${camera.name}"
@@ -181,7 +201,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
                 sourceStatus = message
                 log(message)
                 renderStatus()
-            }
+            }.also { phoneSource = it }
         }
         sourceStatus = "Conecte a placa de captura"
         testSource?.let { return it() }
@@ -247,10 +267,12 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
             return
         }
         val previous = sourceKey
+        val previousPhone = phoneSource
         try {
             if (!live) stopPreview(s)
             s.changeVideoSource(makeSource(key))
             sourceKey = key
+            controls.select(key, phone(key), phoneSource)
             log("Fonte de vídeo: ${sourceName(key)}")
             applyMirror(s)
             if (live && screen.audio.isChecked) {
@@ -262,6 +284,8 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
             log(Log.getStackTraceString(e))
             fail("Não consegui trocar para ${sourceName(key)}: ${e.message}")
             sourceKey = previous
+            phoneSource = previousPhone
+            controls.select(previous, phone(previous), previousPhone)
             screen.setItems(screen.camera, listOf(CARD_NAME) + cameras.map { it.name }, sourceIndex())
         }
         if (!live) {
@@ -293,6 +317,38 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         displayListener = listener
     }
 
+    // ---- LUTs ----
+
+    private fun pickLuts() {
+        // o seletor de arquivos tira o app da tela, e o Android pode cortar a câmera nesse tempo
+        if (state != LiveState.IDLE) return fail("Pare a transmissão para importar um LUT.")
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*") // .cube não tem um tipo próprio no Android
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, PICK_LUTS)
+        } catch (e: ActivityNotFoundException) {
+            fail("Este aparelho não tem um seletor de arquivos.")
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != PICK_LUTS || resultCode != RESULT_OK || data == null) return
+        val several = data.clipData?.let { clip -> (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri } }
+        controls.importLuts(several ?: listOfNotNull(data.data))
+    }
+
+    private fun confirmDeleteLut() {
+        AlertDialog.Builder(this)
+            .setMessage("Excluir o LUT \"${controls.settings.lut}\" do app?")
+            .setPositiveButton("Excluir") { _, _ -> controls.deleteLut() }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
     // ---- vídeo ----
 
     private fun videoKey() =
@@ -319,7 +375,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
             applyMirror(s)
             log("Vídeo preparado: ${mode.label}, ${bitrate / 1_000_000} Mbps")
         }
-        if (surfaceReady && !s.isOnPreview) s.startPreview(screen.preview)
+        if (surfaceReady && !s.isOnPreview) startPreview(s)
         return true
     }
 
@@ -328,7 +384,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         if (!surfaceReady) return
         try {
             if (s.isStreaming) {
-                if (!s.isOnPreview) s.startPreview(screen.preview)
+                if (!s.isOnPreview) startPreview(s)
             } else {
                 ensurePrepared(s)
             }
@@ -336,6 +392,11 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
             log(Log.getStackTraceString(e))
             fail("Erro na prévia: ${e.message}")
         }
+    }
+
+    private fun startPreview(s: SrtStream) {
+        s.startPreview(screen.preview)
+        controls.attach(s.getGlInterface())
     }
 
     // A biblioteca desliga o OpenGL em outra thread e espera no máximo 100 ms. Religar ou liberar
@@ -643,6 +704,12 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         appendLine("Câmeras do celular:")
         cameras.forEach { camera ->
             appendLine("${camera.name} [id ${camera.id}]: ${camera.modes.joinToString { it.label }}")
+            val limits = camera.manual
+            appendLine(
+                if (limits == null) "  sem ISO e obturador manuais"
+                else "  manual: ISO ${limits.iso.lower} a ${limits.iso.upper}, obturador ${limits.shutter.lower / 1000} a " +
+                    "${limits.shutter.upper / 1000} µs, abertura ${limits.apertures.joinToString { "f/$it" }}"
+            )
             if (camera.slowMotion.isNotEmpty()) appendLine("  só em câmera lenta: ${camera.slowMotion}")
         }
         appendLine("Em uso: ${sourceName(sourceKey)}, ${mode.label}")
@@ -683,7 +750,11 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (screen.isMenuOpen) screen.closeMenu() else @Suppress("DEPRECATION") super.onBackPressed()
+        when {
+            screen.isMenuOpen -> screen.closeMenu()
+            screen.adjust.opened != null -> controls.close()
+            else -> @Suppress("DEPRECATION") super.onBackPressed()
+        }
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -700,10 +771,16 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         stream?.let { if (it.isOnPreview) it.stopPreview() }
     }
 
+    override fun onPause() {
+        saveSettings()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         displayListener?.let { (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).unregisterDisplayListener(it) }
         tally?.stop()
+        controls.release()
         stream?.let { release(it) }
         super.onDestroy()
     }

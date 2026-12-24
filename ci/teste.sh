@@ -17,6 +17,7 @@ receber 9000 & R1=$!
 receber 9001 & R2=$!
 receber 9002 & R3=$!
 receber 9003 & R4=$!
+receber 9005 & R5=$!
 
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb install -g -r app/build/outputs/apk/debug/app-debug.apk
@@ -41,9 +42,11 @@ rodar 'br.capturasrt.TransmissaoTest#semServidorMostraOMotivoNaTela'
 rodar 'br.capturasrt.TransmissaoTest#cameraDoCelularComTrocaAoVivo'
 rodar 'br.capturasrt.TransmissaoTest#resolucaoEscolhida'
 rodar 'br.capturasrt.TransmissaoTest#referenciaDasCameras'
+rodar 'br.capturasrt.TransmissaoTest#ajustesDeImagemELut'
+rodar 'br.capturasrt.TransmissaoTest#controleManualDaCamera'
 adb logcat -d > saida/logcat.txt
 sleep 3
-kill $R1 $R2 $R3 $R4
+kill $R1 $R2 $R3 $R4 $R5
 pkill -INT ffmpeg
 sleep 2
 
@@ -84,6 +87,8 @@ adb pull /sdcard/Android/data/br.capturasrt/files/shots saida/shots
 ffmpeg -v error -y -i "$(maior 9000)" -vf "select=eq(n\\,30),scale=640:-2" -frames:v 1 saida/shots/7-recebido.jpg
 # quadros do que o receptor gravou enquanto as cameras eram trocadas
 ffmpeg -v error -y -i "$(maior 9002)" -vf "fps=1/3,scale=320:-2,tile=4x4" -frames:v 1 saida/shots/11-troca.jpg
+# com LUT no comeco e em preto e branco no fim
+ffmpeg -v error -y -i "$(maior 9005)" -vf "fps=1/2,scale=320:-2,tile=4x2" -frames:v 1 saida/shots/17-ajustes-recebidos.jpg
 for f in saida/shots/*.jpg; do
   echo "IMG-BEGIN $(basename "$f")"
   base64 -w 200 "$f"

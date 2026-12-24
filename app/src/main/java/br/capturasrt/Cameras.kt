@@ -29,7 +29,14 @@ data class PhoneCamera(
     val continuousFocus: Boolean,
     /** Modos que o aparelho só libera como câmera lenta. Aparecem apenas no diagnóstico. */
     val slowMotion: String,
+    /** Compensação da exposição automática, em passos de [evStep] pontos. */
+    val evRange: Range<Int>?,
+    val evStep: Float,
+    /** Limites do controle manual; nulo se a câmera não permite. */
+    val manual: ManualLimits?,
 )
+
+data class ManualLimits(val iso: Range<Int>, val shutter: Range<Long>, val apertures: List<Float>)
 
 object Cameras {
     private val sizes = listOf(1920 to 1080, 1280 to 720, 2560 to 1440, 3840 to 2160)
@@ -105,7 +112,21 @@ object Cameras {
 
         val focusModes = info.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
         val continuous = focusModes.contains(CameraCharacteristics.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-        return PhoneCamera(id, name, front, modes, ranges, continuous, slow)
+
+        val abilities = info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf()
+        val iso = info.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+        val shutter = info.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+        val sensorControl = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in abilities
+        val manual = if (sensorControl && iso != null && shutter != null) {
+            val apertures = info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.toList().orEmpty()
+            ManualLimits(iso, shutter, apertures.sorted())
+        } else null
+        return PhoneCamera(
+            id, name, front, modes, ranges, continuous, slow,
+            info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE),
+            info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f,
+            manual,
+        )
     }
 
     fun mime(h265: Boolean) = if (h265) "video/hevc" else "video/avc"
