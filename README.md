@@ -56,6 +56,19 @@ Em **Resolução e FPS** aparecem só os modos que a fonte e o codificador aceit
 - 120 fps só aparece se o celular liberar no modo comum de câmera. O modo de câmera
   lenta do Android não é usado; "Diagnóstico e registro" mostra o que ele oferece.
 
+## Ajustes de imagem
+
+Os botões da lateral esquerda abrem um controle deslizante. Toque de novo no botão, ou na imagem,
+para fechar. Cada câmera guarda os próprios ajustes, e tudo pode ser mudado durante a transmissão.
+
+- **EXP**: exposição de -3 a +3 pontos, com o zero no centro.
+- **ISO, OBT (obturador) e ÍRIS (abertura)**: nas câmeras do celular mexem no sensor, se o aparelho
+  permitir. O Android só libera isso com a exposição automática desligada, então os três ficam
+  manuais juntos; "Auto" devolve o controle à câmera. A íris só aparece se a lente tiver mais de uma abertura.
+- Na placa de captura não há sensor: o **ISO** é um ganho digital, e 400 é a imagem como ela chega.
+- **SAT** e **VIB**: saturação e vibração (a vibração age mais nas cores apagadas).
+- **LUT**: importa arquivos `.cube` (3D ou 1D) e ajusta a intensidade. Importe com a transmissão parada.
+
 ## Se não transmitir
 
 O aviso no canto inferior esquerdo diz o motivo. No menu, "Diagnóstico e registro" > **Copiar**

@@ -335,6 +335,9 @@ class TransmissaoTest {
             ajustar(Control.VIBRANCE, 0.9f)
             conferir("saturação -50 e vibração +80", original) { cores(it, 0.5, 0.8) }
             zerar(Control.SATURATION)
+            conferir("vibração +80", original) { cores(it, 1.0, 0.8) }
+            ajustar(Control.VIBRANCE, 0.1f)
+            conferir("vibração -80", original) { cores(it, 1.0, -0.8) }
             zerar(Control.VIBRANCE)
 
             main { it.controls.open(Control.LUT) }
@@ -487,7 +490,7 @@ class TransmissaoTest {
         val bitmap = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val paint = Paint()
-        listOf(Color.GRAY, Color.YELLOW, Color.CYAN, Color.GREEN, Color.MAGENTA, Color.BLUE)
+        listOf(Color.GRAY, Color.rgb(170, 110, 90), Color.CYAN, Color.GREEN, Color.MAGENTA, Color.BLUE)
             .forEachIndexed { i, color ->
                 paint.color = color
                 canvas.drawRect(i * 320f, 0f, (i + 1) * 320f, 1080f, paint)

@@ -133,6 +133,8 @@ class Screen(private val context: Context) {
         val bottom = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         bottom.addView(status, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         bottom.addView(adjust.panel, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        // durante o ajuste o aviso sai da frente da imagem; erros ainda aparecem como mensagem rápida
+        adjust.onOpenChange = { status.visibility = if (it) View.GONE else View.VISIBLE }
         root.addView(bottom, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply {
             setMargins(dp(92), 0, dp(112), dp(14))
         })

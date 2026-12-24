@@ -54,6 +54,7 @@ class AdjustUi(private val context: Context) {
     var opened: Control? = null
         private set
     var onButton: (Control) -> Unit = {}
+    var onOpenChange: (Boolean) -> Unit = {}
 
     private class Item(val root: LinearLayout, val value: TextView)
     private val items = Control.entries.associateWith { item(it) }
@@ -71,7 +72,7 @@ class AdjustUi(private val context: Context) {
         panel.visibility = View.GONE
         panel.isClickable = true
         panel.setPadding(dp(16), dp(8), dp(16), dp(8))
-        panel.background = box(0xD91C1C1E.toInt(), 14)
+        panel.background = box(0x991C1C1E.toInt(), 14)
 
         val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         title.setTextColor(Color.WHITE)
@@ -123,12 +124,14 @@ class AdjustUi(private val context: Context) {
         hint.visibility = if (note.isEmpty()) View.GONE else View.VISIBLE
         lutRow.visibility = if (control == Control.LUT) View.VISIBLE else View.GONE
         panel.visibility = View.VISIBLE
+        onOpenChange(true)
         items.forEach { (key, item) -> item.root.background = buttonBox(key == control) }
     }
 
     fun close() {
         opened = null
         panel.visibility = View.GONE
+        onOpenChange(false)
         items.values.forEach { it.root.background = buttonBox(false) }
     }
 

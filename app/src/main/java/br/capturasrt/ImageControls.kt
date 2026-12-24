@@ -155,10 +155,9 @@ class ImageControls(
             onSensor -> "ISO, obturador e íris ficam manuais juntos. \"Auto\" devolve os três à câmera."
             control == Control.ISO -> "Ganho digital: 400 é a imagem como ela chega."
             control == Control.EXPOSURE && manual -> "ISO e obturador estão manuais: aqui a exposição é digital."
-            control == Control.LUT -> "O controle ajusta a intensidade do LUT."
             else -> ""
         }
-        ui.open(control, if (onSensor) "Auto" else "Zerar", note)
+        ui.open(control, if (onSensor) "Auto" else if (control == Control.LUT) "100%" else "Zerar", note)
         syncSlider()
         render()
     }
