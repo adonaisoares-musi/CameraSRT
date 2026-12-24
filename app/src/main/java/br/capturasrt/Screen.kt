@@ -48,7 +48,7 @@ class Screen(private val context: Context) {
     val adjust = AdjustUi(context)
     /** Ponto tocado, em fração da prévia; pode cair fora de 0 a 1, nas barras pretas. */
     var onPreviewTap: (Float, Float) -> Unit = { _, _ -> }
-    val overlay = PreviewOverlay(context)
+    val marks = PreviewOverlay(context)
     var onMenuClosed: () -> Unit = {}
 
     private val column = LinearLayout(context).apply {
@@ -100,11 +100,11 @@ class Screen(private val context: Context) {
                 val pw = minOf(w, h * 16 / 9)
                 val ph = pw * 9 / 16
                 preview.layout((w - pw) / 2, (h - ph) / 2, (w + pw) / 2, (h + ph) / 2)
-                overlay.layout(preview.left, preview.top, preview.right, preview.bottom)
+                marks.layout(preview.left, preview.top, preview.right, preview.bottom)
             }
         }
         frame.addView(preview)
-        frame.addView(overlay)
+        frame.addView(marks)
         var touchX = 0f
         var touchY = 0f
         frame.setOnTouchListener { _, event ->

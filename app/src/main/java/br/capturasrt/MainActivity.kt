@@ -114,7 +114,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         setContentView(screen.root)
         loadSettings()
         controls = ImageControls(
-            this, screen.adjust, screen.overlay, getPreferences(Context.MODE_PRIVATE),
+            this, screen.adjust, screen.marks, getPreferences(Context.MODE_PRIVATE),
             fps = { mode.fps }, log = ::log, warn = ::fail,
         )
         screen.onPreviewTap = { x, y -> controls.tap(x, y) }
@@ -145,7 +145,7 @@ class MainActivity : Activity(), ConnectChecker, SurfaceHolder.Callback {
         screen.resolution.onItemSelectedListener = onSelect(::selectMode)
         screen.codec.onItemSelectedListener = onSelect { if (state == LiveState.IDLE && stream != null) refreshModes() }
         screen.quality.onItemSelectedListener = onSelect { updateQualityLabels() }
-        screen.grid.onItemSelectedListener = onSelect { screen.overlay.grid = Grid.entries[it] }
+        screen.grid.onItemSelectedListener = onSelect { screen.marks.grid = Grid.entries[it] }
         watchRotation()
 
         log("App $version em ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}")

@@ -421,10 +421,10 @@ class TransmissaoTest {
         main {
             val at = IntArray(2)
             val origin = IntArray(2)
-            it.screen.overlay.getLocationInWindow(at)
+            it.screen.marks.getLocationInWindow(at)
             it.screen.root.getLocationInWindow(origin)
-            val px = at[0] - origin[0] + x * it.screen.overlay.width
-            val py = at[1] - origin[1] + y * it.screen.overlay.height
+            val px = at[0] - origin[0] + x * it.screen.marks.width
+            val py = at[1] - origin[1] + y * it.screen.marks.height
             val now = SystemClock.uptimeMillis()
             for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
                 val event = MotionEvent.obtain(now, now, action, px, py, 0)
@@ -439,14 +439,14 @@ class TransmissaoTest {
     fun grades() {
         abrir(port = 9007, audio = false).use {
             escolher({ it.grid }, "Regra dos terços")
-            assertEquals(Grid.THIRDS, main { it.screen.overlay.grid })
+            assertEquals(Grid.THIRDS, main { it.screen.marks.grid })
             shot("18-tercos")
             escolher({ it.grid }, "Regra dos terços com diagonais")
-            assertEquals(Grid.THIRDS_DIAGONALS, main { it.screen.overlay.grid })
+            assertEquals(Grid.THIRDS_DIAGONALS, main { it.screen.marks.grid })
             shot("19-tercos-diagonais")
             assertFalse("a placa não tem foco", main { it.screen.adjust.isAvailable(Control.FOCUS) })
             escolher({ it.grid }, "Desligada")
-            assertEquals(Grid.NONE, main { it.screen.overlay.grid })
+            assertEquals(Grid.NONE, main { it.screen.marks.grid })
             passo("fechando")
         }
     }
@@ -470,8 +470,8 @@ class TransmissaoTest {
                     val ponto = main { it.controls.focusPoint }
                     assertEquals(0.7f, ponto.x, 0.01f)
                     assertEquals(0.3f, ponto.y, 0.01f)
-                    waitFor("fim da busca de foco") { main { it.screen.overlay.boxes.single().color } != PreviewOverlay.SEARCHING }
-                    passo("$nome travou: ${main { it.screen.overlay.boxes.single().color } == PreviewOverlay.LOCKED}")
+                    waitFor("fim da busca de foco") { main { it.screen.marks.boxes.single().color } != PreviewOverlay.SEARCHING }
+                    passo("$nome travou: ${main { it.screen.marks.boxes.single().color } == PreviewOverlay.LOCKED}")
                     shot("20-foco-area-${nome.lowercase()}")
                     // com o painel fechado, o toque ainda muda o ponto
                     main { it.screen.adjust.button(Control.FOCUS).performClick() }
@@ -498,7 +498,7 @@ class TransmissaoTest {
                     }
                 }
                 main { it.screen.adjust.focusChip(FocusMode.AUTO).performClick() }
-                assertTrue(main { it.screen.overlay.boxes.isEmpty() })
+                assertTrue(main { it.screen.marks.boxes.isEmpty() })
             }
             // o emulador não tem rostos: confere só o desenho das marcações
             main {
